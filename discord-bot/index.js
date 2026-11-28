@@ -2086,10 +2086,11 @@ function rollMinecraftCaveVein(world) {
   }
   const pool = world === "nether"
     ? [
-      { id: "ancientDebris", required: 3, min: 1, max: 1, label: "débris ancien" },
-      { id: "goldOre", required: 2, min: 1, max: 2, label: "minerai d'or" },
-      { id: "coal", required: 1, min: 1, max: 3, label: "charbon" },
-      { id: "stone", required: 1, min: 2, max: 5, label: "pierre" }
+      { id: "ancientDebris", required: 4, min: 1, max: 1, label: "débris antique" },
+      { id: "netherQuartz", required: 2, min: 2, max: 5, label: "quartz du Nether" },
+      { id: "netherGoldOre", required: 2, min: 1, max: 3, label: "minerai d'or du Nether" },
+      { id: "blackstone", required: 1, min: 2, max: 5, label: "pierre noire" },
+      { id: "soulSand", required: 1, min: 1, max: 4, label: "sable des âmes" }
     ]
     : world === "end"
     ? [
@@ -8487,6 +8488,10 @@ async function handleZodiComponentInteraction(interaction) {
         else if (mc.caveVein.id === "goldOre") mc.goldOre = (mc.goldOre || 0) + amount;
         else if (mc.caveVein.id === "diamonds") mc.diamonds += amount;
         else if (mc.caveVein.id === "ancientDebris") mc.ancientDebris += amount;
+        else if (mc.caveVein.id === "netherQuartz") mc.netherQuartz += amount;
+        else if (mc.caveVein.id === "netherGoldOre") mc.netherGoldOre += amount;
+        else if (mc.caveVein.id === "blackstone") mc.blackstone += amount;
+        else if (mc.caveVein.id === "soulSand") mc.soulSand += amount;
         else if (mc.caveVein.id === "enderPearls") mc.enderPearls += amount;
         else if (mc.caveVein.id === "obsidian") mc.obsidian += amount;
         mc.xp += 6 + amount;
