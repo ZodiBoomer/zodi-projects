@@ -1499,6 +1499,7 @@ function initUser(id) {
   if (typeof mc.ancientDebris !== "number") mc.ancientDebris = 0;
   if (typeof mc.netheriteScrap !== "number") mc.netheriteScrap = 0;
   if (typeof mc.netheriteIngot !== "number") mc.netheriteIngot = 0;
+  if (typeof mc.fireResistUntil !== "number") mc.fireResistUntil = 0;
   if (typeof mc.netheriteUpgradeTemplates !== "number") mc.netheriteUpgradeTemplates = 0;
   for (const key of ["netherQuartz","glowstoneDust","netherGoldOre","blackstone","soulSand","netherWart","magmaCream","ghastTears","cryingObsidian","fireResistancePotions","piglinBarters","bastionsFound","fortressesFound","goldNuggets","netherBricks","witherSkeletonSkulls","witherKills"]) if (typeof mc[key] !== "number") mc[key] = 0;
   if (typeof mc.totems !== "number") mc.totems = 0;
@@ -2462,6 +2463,7 @@ function buildMinecraftSubmenuView(userId, menuId) {
     ), new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("mc_nether_craft_ingot").setLabel("💎 Forger 1 lingot (4 fragments + 4 or)").setStyle(ButtonStyle.Danger).setDisabled(!st.canCraftNetheriteIngot),
       new ButtonBuilder().setCustomId("mc_nether_summon_wither").setLabel("☠️ Invoquer le Wither (3 crânes + 4 sable)").setStyle(ButtonStyle.Danger).setDisabled((mc.witherSkeletonSkulls || 0)<3 || (mc.soulSand || 0)<4 || Boolean(mc.encounter)),
+      new ButtonBuilder().setCustomId("mc_nether_drink_fire_resistance").setLabel("🧪 Boire résistance au feu").setStyle(ButtonStyle.Success).setDisabled((mc.fireResistancePotions || 0)<1),
       new ButtonBuilder().setCustomId("mc_menu_furnace").setLabel("🔥 Four").setStyle(ButtonStyle.Primary).setDisabled(!mc.hasFurnace),
       new ButtonBuilder().setCustomId("mc_menu_explore").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary)
     )];
@@ -8212,6 +8214,7 @@ async function handleZodiComponentInteraction(interaction) {
       interaction.customId === "mc_nether_biome" ||
       interaction.customId === "mc_nether_craft_ingot" ||
       interaction.customId === "mc_nether_summon_wither" ||
+      interaction.customId === "mc_nether_drink_fire_resistance" ||
       interaction.customId === "mc_build_nether_portal" ||
       interaction.customId === "mc_light_nether_portal" ||
       interaction.customId === "mc_enter_nether" ||
@@ -8879,6 +8882,10 @@ async function handleZodiComponentInteraction(interaction) {
       ];
       const total=loot.reduce((sum,item)=>sum+item.w,0);let roll=Math.random()*total;let reward=loot[0];for(const item of loot){roll-=item.w;if(roll<=0){reward=item;break;}}
       const gained=reward.apply();mc.xp+=8;notice=`🐷 Le piglin examine ton lingot puis te lance **${gained}** ! Troc n°${mc.piglinBarters}.`;
+    } else if (interaction.customId === "mc_nether_drink_fire_resistance") {
+      if (mc.world !== "nether") return interaction.reply({ content: "❌ Cette potion est prévue pour l’exploration du Nether.", ephemeral: true });
+      if ((mc.fireResistancePotions || 0)<1) return interaction.reply({ content: "❌ Tu n’as aucune potion de résistance au feu.", ephemeral: true });
+      mc.fireResistancePotions--; mc.fireResistUntil=now+3*60*1000; notice="🧪 Résistance au feu activée pendant 3 minutes. Les dangers de lave et de chaleur sont neutralisés pendant la durée de l’effet.";
     } else if (interaction.customId === "mc_nether_summon_wither") {
       if (mc.world !== "nether") return interaction.reply({ content: "❌ Le Wither doit être invoqué dans le Nether.", ephemeral: true });
       if ((mc.witherSkeletonSkulls || 0)<3 || (mc.soulSand || 0)<4) return interaction.reply({ content: "❌ Il faut 3 crânes de Wither squelette et 4 sable des âmes.", ephemeral: true });
@@ -9588,7 +9595,7 @@ async function handleZodiComponentInteraction(interaction) {
         notice = notice ? `${notice} 🪨 Tu trouves 1 silex.` : "🪨 Tu trouves 1 silex.";
       }
 
-      if (["désert", "montagne", "nether", "end"].includes(biome) && Math.random() < 0.18) {
+      if (["désert", "montagne", "nether", "end"].includes(biome) && !(mc.world === "nether" && (mc.fireResistUntil || 0)>Date.now()) && Math.random() < 0.18) {
         const extraLoss = 8 + Math.floor(Math.random() * 10);
         if ((mc.totems || 0) > 0) {
           mc.totems -= 1;
