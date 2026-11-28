@@ -1500,7 +1500,7 @@ function initUser(id) {
   if (typeof mc.netheriteScrap !== "number") mc.netheriteScrap = 0;
   if (typeof mc.netheriteIngot !== "number") mc.netheriteIngot = 0;
   if (typeof mc.netheriteUpgradeTemplates !== "number") mc.netheriteUpgradeTemplates = 0;
-  for (const key of ["netherQuartz","glowstoneDust","netherGoldOre","blackstone","soulSand","netherWart","magmaCream","ghastTears","cryingObsidian","fireResistancePotions","piglinBarters","bastionsFound","fortressesFound","goldNuggets","netherBricks"]) if (typeof mc[key] !== "number") mc[key] = 0;
+  for (const key of ["netherQuartz","glowstoneDust","netherGoldOre","blackstone","soulSand","netherWart","magmaCream","ghastTears","cryingObsidian","fireResistancePotions","piglinBarters","bastionsFound","fortressesFound","goldNuggets","netherBricks","witherSkeletonSkulls","witherKills"]) if (typeof mc[key] !== "number") mc[key] = 0;
   if (typeof mc.totems !== "number") mc.totems = 0;
   if (typeof mc.netherStars !== "number") mc.netherStars = 0;
   if (typeof mc.dragonKills !== "number") mc.dragonKills = 0;
@@ -2125,7 +2125,7 @@ function maybeStartMinecraftEncounter(mc) {
       "vallée des âmes": [{name:"Ghast",hp:55,atkMin:10,atkMax:16,drops:{ghastTears:1}},{name:"Squelette",hp:34,atkMin:7,atkMax:12,drops:{coal:1}}],
       "deltas de basalte": [{name:"Cube de magma",hp:42,atkMin:8,atkMax:14,drops:{magmaCream:2}}]
     };
-    if (roll < 0.42) { const mob=pickRandom(pools[mc.netherBiome] || pools["terres désolées"]); mc.encounter={type:"monster",name:mob.name,hp:mob.hp,maxHp:mob.hp,atkMin:mob.atkMin,atkMax:mob.atkMax,drops:mob.drops}; return "⚔️ Un " + mob.name + " apparaît dans le Nether (" + mob.hp + " PV) !"; }
+    if (roll < 0.42) { let mob=pickRandom(pools[mc.netherBiome] || pools["terres désolées"]); if ((mc.fortressesFound || 0)>0 && Math.random()<0.28) mob=pickRandom([{name:"Blaze",hp:48,atkMin:9,atkMax:15,drops:{blazeRods:1}},{name:"Wither squelette",hp:62,atkMin:12,atkMax:18,drops:{witherSkeletonSkulls:Math.random()<0.035?1:0}}]); else if ((mc.bastionsFound || 0)>0 && Math.random()<0.2) mob={name:"Piglin brute",hp:72,atkMin:14,atkMax:21,drops:{goldNuggets:4}}; mc.encounter={type:"monster",name:mob.name,hp:mob.hp,maxHp:mob.hp,atkMin:mob.atkMin,atkMax:mob.atkMax,drops:mob.drops}; return "⚔️ Un " + mob.name + " apparaît dans le Nether (" + mob.hp + " PV) !"; }
     return "";
   }
   if (isNight) {
@@ -2461,6 +2461,7 @@ function buildMinecraftSubmenuView(userId, menuId) {
       new ButtonBuilder().setCustomId("mc_menu_world").setLabel("🌍 Changer de monde").setStyle(ButtonStyle.Secondary)
     ), new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("mc_nether_craft_ingot").setLabel("💎 Forger 1 lingot (4 fragments + 4 or)").setStyle(ButtonStyle.Danger).setDisabled(!st.canCraftNetheriteIngot),
+      new ButtonBuilder().setCustomId("mc_nether_summon_wither").setLabel("☠️ Invoquer le Wither (3 crânes + 4 sable)").setStyle(ButtonStyle.Danger).setDisabled((mc.witherSkeletonSkulls || 0)<3 || (mc.soulSand || 0)<4 || Boolean(mc.encounter)),
       new ButtonBuilder().setCustomId("mc_menu_furnace").setLabel("🔥 Four").setStyle(ButtonStyle.Primary).setDisabled(!mc.hasFurnace),
       new ButtonBuilder().setCustomId("mc_menu_explore").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary)
     )];
@@ -8210,6 +8211,7 @@ async function handleZodiComponentInteraction(interaction) {
       interaction.customId === "mc_nether_barter" ||
       interaction.customId === "mc_nether_biome" ||
       interaction.customId === "mc_nether_craft_ingot" ||
+      interaction.customId === "mc_nether_summon_wither" ||
       interaction.customId === "mc_build_nether_portal" ||
       interaction.customId === "mc_light_nether_portal" ||
       interaction.customId === "mc_enter_nether" ||
@@ -8346,6 +8348,7 @@ async function handleZodiComponentInteraction(interaction) {
         interaction.customId !== "mc_world_end" &&
         interaction.customId !== "mc_build_nether_portal" &&
         interaction.customId !== "mc_light_nether_portal" &&
+        interaction.customId !== "mc_nether_biome" &&
         interaction.customId !== "mc_convert_emerald" &&
         interaction.customId !== "mc_mob_attack" &&
         interaction.customId !== "mc_mob_flee" &&
@@ -8876,6 +8879,12 @@ async function handleZodiComponentInteraction(interaction) {
       ];
       const total=loot.reduce((sum,item)=>sum+item.w,0);let roll=Math.random()*total;let reward=loot[0];for(const item of loot){roll-=item.w;if(roll<=0){reward=item;break;}}
       const gained=reward.apply();mc.xp+=8;notice=`🐷 Le piglin examine ton lingot puis te lance **${gained}** ! Troc n°${mc.piglinBarters}.`;
+    } else if (interaction.customId === "mc_nether_summon_wither") {
+      if (mc.world !== "nether") return interaction.reply({ content: "❌ Le Wither doit être invoqué dans le Nether.", ephemeral: true });
+      if ((mc.witherSkeletonSkulls || 0)<3 || (mc.soulSand || 0)<4) return interaction.reply({ content: "❌ Il faut 3 crânes de Wither squelette et 4 sable des âmes.", ephemeral: true });
+      if (mc.encounter) return interaction.reply({ content: "❌ Termine d’abord le combat en cours.", ephemeral: true });
+      mc.witherSkeletonSkulls-=3; mc.soulSand-=4; mc.encounter={type:"monster",name:"Wither",hp:300,maxHp:300,atkMin:18,atkMax:28,drops:{netherStars:1},boss:true}; mc.xp+=40;
+      notice="☠️ Le Wither est invoqué ! Prépare-toi à un combat de boss (300 PV).";
     } else if (interaction.customId === "mc_nether_biome") {
       if (mc.world !== "nether") return interaction.reply({ content: "❌ Tu dois être dans le Nether.", ephemeral: true });
       if ((mc.energy || 0) < 12) return interaction.reply({ content: "❌ Il faut 12 énergie pour voyager.", ephemeral: true });
