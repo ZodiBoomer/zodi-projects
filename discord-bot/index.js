@@ -9541,12 +9541,19 @@ async function handleZodiComponentInteraction(interaction) {
         notice = pickRandom(events)();
       } else if (biome === "nether") {
         const events = [
-          () => { const b = 1 + Math.floor(Math.random() * 2); mc.blazeRods += b; mc.xp += 14; return `🔥 Nether: +${b} bâton(s) de blaze.`; },
-          () => { const o = 1; mc.obsidian += o; mc.xp += 10; return "🟪 Nether: +1 obsidienne."; },
-          () => { const e = 6 + Math.floor(Math.random() * 7); mc.emeralds += e; mc.xp += 12; return `💰 Nether: coffre maudit, +${e} émeraude(s).`; },
-          () => { const d = Math.random() < 0.25 ? 1 : 0; mc.ancientDebris += d; mc.xp += 16; return d ? "⛏️ Nether: +1 débris ancien." : "🌋 Nether: lave instable, aucun débris."; }
+          () => { const q=2+Math.floor(Math.random()*4); mc.netherQuartz+=q; mc.xp+=10; return "💠 Nether: +" + q + " quartz."; },
+          () => { const g=1+Math.floor(Math.random()*3); mc.netherGoldOre+=g; mc.xp+=9; return "🪙 Nether: +" + g + " minerai(s) d’or."; },
+          () => { const b=2+Math.floor(Math.random()*4); mc.blackstone+=b; mc.xp+=7; return "🪨 Nether: +" + b + " pierres noires."; },
+          () => { const d=Math.random()<0.18?1:0; mc.ancientDebris+=d; mc.xp+=18; return d ? "⛏️ Tu découvres 1 débris antique !" : "🌋 Tu explores une coulée de lave sans débris."; },
+          () => { const s=1+Math.floor(Math.random()*3); mc.soulSand+=s; mc.xp+=6; return "💀 Sable des âmes: +" + s + "."; },
+          () => { const w=Math.random()<0.55?1:0; mc.netherWart+=w; mc.xp+=8; return w ? "🌱 +1 verrue du Nether." : "🌱 Aucune verrue mûre."; },
+          () => { const z=Math.random()<0.35?1:0; mc.glowstoneDust+=z; mc.xp+=7; return z ? "✨ +1 poudre de glowstone." : "✨ Les cristaux sont hors d’atteinte."; }
         ];
-        notice = pickRandom(events)();
+        const structureRoll=Math.random();
+        if(structureRoll<0.08){mc.fortressesFound=(mc.fortressesFound||0)+1;mc.structuresFound=(mc.structuresFound||0)+1;mc.lastStructure="Forteresse du Nether";mc.blazeRods+=1;mc.netherWart+=1;mc.xp+=25;notice="🏰 Forteresse du Nether découverte ! +1 bâton de blaze et +1 verrue du Nether.";}
+        else if(structureRoll<0.14){mc.bastionsFound=(mc.bastionsFound||0)+1;mc.structuresFound=(mc.structuresFound||0)+1;mc.lastStructure="Vestige de bastion";mc.goldIngot+=2;const template=Math.random()<0.35?1:0;mc.netheriteUpgradeTemplates=(mc.netheriteUpgradeTemplates||0)+template;mc.xp+=25;notice="🏯 Vestige de bastion découvert ! +2 lingots d’or" + (template ? " et +1 modèle d’amélioration Netherite." : ".");}
+        else if(structureRoll<0.18){mc.structuresFound=(mc.structuresFound||0)+1;mc.lastStructure="Portail en ruine";mc.cryingObsidian+=1;mc.goldIngot+=1;mc.xp+=15;notice="🌀 Portail en ruine découvert: +1 obsidienne pleureuse et +1 lingot d’or.";}
+        else notice = pickRandom(events)();
       } else if (biome === "end") {
         const events = [
           () => { const d = 1 + Math.floor(Math.random() * 2); mc.diamonds += d; mc.xp += 20; return `✨ End: +${d} diamant(s).`; },
