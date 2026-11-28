@@ -2116,6 +2116,17 @@ function maybeStartMinecraftEncounter(mc) {
   const isNight = Boolean(mc.isNight);
   const canSpawnAnimals = mc.world === "overworld" && !mc.inCave && getMinecraftBiomeCategory(mc.currentBiome) !== "océan";
   const roll = Math.random();
+  if (mc.world === "nether") {
+    const pools = {
+      "terres désolées": [{name:"Piglin",hp:42,atkMin:7,atkMax:12,drops:{goldNuggets:2}},{name:"Piglin zombifié",hp:38,atkMin:6,atkMax:10,drops:{goldNuggets:1}},{name:"Ghast",hp:55,atkMin:10,atkMax:16,drops:{ghastTears:1}},{name:"Cube de magma",hp:32,atkMin:6,atkMax:11,drops:{magmaCream:1}}],
+      "forêt carmin": [{name:"Hoglin",hp:58,atkMin:10,atkMax:16,drops:{rawPork:2}},{name:"Piglin",hp:42,atkMin:7,atkMax:12,drops:{goldNuggets:2}}],
+      "forêt biscornue": [{name:"Enderman",hp:50,atkMin:9,atkMax:14,drops:{enderPearls:1}}],
+      "vallée des âmes": [{name:"Ghast",hp:55,atkMin:10,atkMax:16,drops:{ghastTears:1}},{name:"Squelette",hp:34,atkMin:7,atkMax:12,drops:{coal:1}}],
+      "deltas de basalte": [{name:"Cube de magma",hp:42,atkMin:8,atkMax:14,drops:{magmaCream:2}}]
+    };
+    if (roll < 0.42) { const mob=pickRandom(pools[mc.netherBiome] || pools["terres désolées"]); mc.encounter={type:"monster",name:mob.name,hp:mob.hp,maxHp:mob.hp,atkMin:mob.atkMin,atkMax:mob.atkMax,drops:mob.drops}; return "⚔️ Un " + mob.name + " apparaît dans le Nether (" + mob.hp + " PV) !"; }
+    return "";
+  }
   if (isNight) {
     if (roll < 0.6) {
       const mob = pickRandom(MC_MONSTERS);
@@ -9329,8 +9340,10 @@ async function handleZodiComponentInteraction(interaction) {
         } else {
           const reward = 1 + Math.floor(Math.random() * 3);
           mc.emeralds += reward;
+          const dropParts=[];
+          for (const [key,qty] of Object.entries(mob.drops || {})) { mc[key]=(mc[key]||0)+qty; dropParts.push("+"+qty+" "+key); }
           mc.xp += 12;
-          notice = `✅ ${mob.name} vaincu. +${reward} émeraude(s).${breakNote}`;
+          notice = "✅ " + mob.name + " vaincu. +" + reward + " émeraude(s)" + (dropParts.length ? " | Butin: " + dropParts.join(", ") : "") + "." + breakNote;
         }
         mc.encounter = null;
       } else if (mob.type === "monster") {
