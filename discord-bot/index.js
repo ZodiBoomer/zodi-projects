@@ -2246,12 +2246,12 @@ function getMinecraftActionState(mc) {
     canCraftStonePickaxe: mc.hasCraftingTable && mc.stone >= 3 && mc.sticks >= 2 && !mc.hasStonePickaxe,
     canCraftIronPickaxe: mc.hasCraftingTable && mc.ironIngot >= 3 && mc.sticks >= 2 && !mc.hasIronPickaxe,
     canCraftDiamondPickaxe: mc.hasCraftingTable && mc.diamonds >= 3 && mc.sticks >= 2 && !mc.hasDiamondPickaxe,
-    canCraftNetheritePickaxe: mc.hasCraftingTable && mc.netheriteScrap >= 2 && mc.sticks >= 2 && !mc.hasNetheritePickaxe,
+    canCraftNetheritePickaxe: mc.hasCraftingTable && mc.hasDiamondPickaxe && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.hasNetheritePickaxe,
     canCraftWoodAxe: mc.hasCraftingTable && mc.planks >= 3 && mc.sticks >= 2 && !mc.hasWoodAxe,
     canCraftStoneAxe: mc.hasCraftingTable && mc.stone >= 3 && mc.sticks >= 2 && !mc.hasStoneAxe,
     canCraftIronAxe: mc.hasCraftingTable && mc.ironIngot >= 3 && mc.sticks >= 2 && !mc.hasIronAxe,
     canCraftDiamondAxe: mc.hasCraftingTable && mc.diamonds >= 3 && mc.sticks >= 2 && !mc.hasDiamondAxe,
-    canCraftNetheriteAxe: mc.hasCraftingTable && mc.netheriteScrap >= 2 && mc.sticks >= 2 && !mc.hasNetheriteAxe,
+    canCraftNetheriteAxe: mc.hasCraftingTable && mc.hasDiamondAxe && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.hasNetheriteAxe,
     canRepairTool: (mc.hasWoodPickaxe && mc.wood >= 3) || (mc.hasStonePickaxe && mc.stone >= 6) || (mc.hasIronPickaxe && (mc.ironIngot >= 3 || mc.netheriteScrap >= 1)) || (mc.hasDiamondPickaxe && mc.diamonds >= 2) || (mc.hasNetheritePickaxe && mc.netheriteScrap >= 1),
     canBuildNetherPortal: mc.obsidian >= 12 && !mc.hasNetherPortalFrame && !mc.hasNetherPortal,
     canLightNetherPortal: Boolean(mc.hasNetherPortalFrame) && Boolean(mc.hasFlintAndSteel) && !mc.hasNetherPortal,
@@ -2263,7 +2263,7 @@ function getMinecraftActionState(mc) {
     canCraftStoneSword: mc.hasCraftingTable && mc.stone >= 2 && mc.sticks >= 1 && !mc.stoneSword,
     canCraftIronSword: mc.hasCraftingTable && mc.ironIngot >= 2 && mc.sticks >= 1 && !mc.ironSword,
     canCraftDiamondSword: mc.hasCraftingTable && mc.diamonds >= 2 && mc.sticks >= 1 && !mc.diamondSword,
-    canCraftNetheriteSword: mc.hasCraftingTable && mc.netheriteScrap >= 2 && mc.sticks >= 1 && !mc.netheriteSword,
+    canCraftNetheriteSword: mc.hasCraftingTable && mc.diamondSword && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.netheriteSword,
     canCraftIronHelmet: mc.hasCraftingTable && mc.ironIngot >= 5 && !mc.ironHelmet,
     canCraftIronChest: mc.hasCraftingTable && mc.ironIngot >= 8 && !mc.ironChestplate,
     canCraftIronLegs: mc.hasCraftingTable && mc.ironIngot >= 7 && !mc.ironLeggings,
@@ -2272,10 +2272,10 @@ function getMinecraftActionState(mc) {
     canCraftDiamondChest: mc.hasCraftingTable && mc.diamonds >= 8 && !mc.diamondChestplate,
     canCraftDiamondLegs: mc.hasCraftingTable && mc.diamonds >= 7 && !mc.diamondLeggings,
     canCraftDiamondBoots: mc.hasCraftingTable && mc.diamonds >= 4 && !mc.diamondBoots,
-    canCraftNetheriteHelmet: mc.hasCraftingTable && mc.netheriteScrap >= 2 && !mc.netheriteHelmet,
-    canCraftNetheriteChest: mc.hasCraftingTable && mc.netheriteScrap >= 2 && !mc.netheriteChestplate,
-    canCraftNetheriteLegs: mc.hasCraftingTable && mc.netheriteScrap >= 2 && !mc.netheriteLeggings,
-    canCraftNetheriteBoots: mc.hasCraftingTable && mc.netheriteScrap >= 2 && !mc.netheriteBoots,
+    canCraftNetheriteHelmet: mc.hasCraftingTable && mc.diamondHelmet && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.netheriteHelmet,
+    canCraftNetheriteChest: mc.hasCraftingTable && mc.diamondChestplate && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.netheriteChestplate,
+    canCraftNetheriteLegs: mc.hasCraftingTable && mc.diamondLeggings && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.netheriteLeggings,
+    canCraftNetheriteBoots: mc.hasCraftingTable && mc.diamondBoots && mc.netheriteIngot >= 1 && mc.netheriteUpgradeTemplates >= 1 && !mc.netheriteBoots,
     canPlantPotato: mc.potatoes >= 1,
     canPlantPumpkin: mc.pumpkinSeeds >= 1,
     canPlantWheat: mc.wheatSeeds >= 1,
@@ -8596,11 +8596,8 @@ async function handleZodiComponentInteraction(interaction) {
       mc.xp += 30;
       notice = "🪓 Hache en diamant craftée.";
     } else if (interaction.customId === "mc_craft_axe_netherite") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.sticks < 2 || mc.hasNetheriteAxe) {
-        return interaction.reply({ content: "❌ Il faut 2 fragments de netherite + 2 bâtons + table de craft.", ephemeral: true });
-      }
-      mc.netheriteScrap -= 2;
-      mc.sticks -= 2;
+      if (!mc.hasCraftingTable || !mc.hasDiamondAxe || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.hasNetheriteAxe) return interaction.reply({ content: "❌ Il faut une hache diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.hasDiamondAxe = false; mc.diamondAxeDurability = 0; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.hasNetheriteAxe = true;
       mc.netheriteAxeDurability = 300;
       mc.xp += 40;
@@ -8638,9 +8635,8 @@ async function handleZodiComponentInteraction(interaction) {
       mc.xp += 26;
       notice = "🗡️ Épée en diamant craftée.";
     } else if (interaction.customId === "mc_craft_sword_netherite") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.sticks < 1 || mc.netheriteSword) return interaction.reply({ content: "❌ Il faut 2 fragments de netherite + 1 bâton + table de craft.", ephemeral: true });
-      mc.netheriteScrap -= 2;
-      mc.sticks -= 1;
+      if (!mc.hasCraftingTable || !mc.diamondSword || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.netheriteSword) return interaction.reply({ content: "❌ Il faut une épée diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.diamondSword = false; mc.diamondSwordDurability = 0; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.netheriteSword = true;
       mc.netheriteSwordDurability = 260;
       mc.xp += 40;
@@ -8702,29 +8698,29 @@ async function handleZodiComponentInteraction(interaction) {
       mc.xp += 30;
       notice = "🥾 Bottes en diamant craftées.";
     } else if (interaction.customId === "mc_craft_armor_netherite_helmet") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.netheriteHelmet) return interaction.reply({ content: "❌ Il faut 2 fragments netherite + table de craft.", ephemeral: true });
-      mc.netheriteScrap -= 2;
+      if (!mc.hasCraftingTable || !mc.diamondHelmet || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.netheriteHelmet) return interaction.reply({ content: "❌ Il faut un casque diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.diamondHelmet = false; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.netheriteHelmet = true;
       mc.netheriteHelmetDurability = 300;
       mc.xp += 52;
       notice = "🥽 Casque en netherite crafté.";
     } else if (interaction.customId === "mc_craft_armor_netherite_chest") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.netheriteChestplate) return interaction.reply({ content: "❌ Il faut 2 fragments netherite + table de craft.", ephemeral: true });
-      mc.netheriteScrap -= 2;
+      if (!mc.hasCraftingTable || !mc.diamondChestplate || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.netheriteChestplate) return interaction.reply({ content: "❌ Il faut un plastron diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.diamondChestplate = false; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.netheriteChestplate = true;
       mc.netheriteChestplateDurability = 320;
       mc.xp += 60;
       notice = "🛡️ Plastron en netherite crafté.";
     } else if (interaction.customId === "mc_craft_armor_netherite_legs") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.netheriteLeggings) return interaction.reply({ content: "❌ Il faut 2 fragments netherite + table de craft.", ephemeral: true });
-      mc.netheriteScrap -= 2;
+      if (!mc.hasCraftingTable || !mc.diamondLeggings || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.netheriteLeggings) return interaction.reply({ content: "❌ Il faut des jambières diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.diamondLeggings = false; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.netheriteLeggings = true;
       mc.netheriteLeggingsDurability = 310;
       mc.xp += 56;
       notice = "👖 Jambières en netherite craftées.";
     } else if (interaction.customId === "mc_craft_armor_netherite_boots") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.netheriteBoots) return interaction.reply({ content: "❌ Il faut 2 fragments netherite + table de craft.", ephemeral: true });
-      mc.netheriteScrap -= 2;
+      if (!mc.hasCraftingTable || !mc.diamondBoots || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.netheriteBoots) return interaction.reply({ content: "❌ Il faut des bottes diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.diamondBoots = false; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.netheriteBoots = true;
       mc.netheriteBootsDurability = 290;
       mc.xp += 46;
@@ -8945,11 +8941,8 @@ async function handleZodiComponentInteraction(interaction) {
       mc.xp += 60;
       notice = "⛏️ Pioche en diamant craftée.";
     } else if (interaction.customId === "mc_craft_netherite_pickaxe") {
-      if (!mc.hasCraftingTable || mc.netheriteScrap < 2 || mc.sticks < 2 || mc.hasNetheritePickaxe) {
-        return interaction.reply({ content: "❌ Il faut 2 fragments de netherite + 2 bâtons + table de craft.", ephemeral: true });
-      }
-      mc.netheriteScrap -= 2;
-      mc.sticks -= 2;
+      if (!mc.hasCraftingTable || !mc.hasDiamondPickaxe || mc.netheriteIngot < 1 || mc.netheriteUpgradeTemplates < 1 || mc.hasNetheritePickaxe) return interaction.reply({ content: "❌ Il faut une pioche diamant, 1 lingot et 1 modèle d’amélioration Netherite.", ephemeral: true });
+      mc.hasDiamondPickaxe = false; mc.diamondPickaxeDurability = 0; mc.netheriteIngot--; mc.netheriteUpgradeTemplates--;
       mc.hasNetheritePickaxe = true;
       mc.netheritePickaxeDurability = Math.max(mc.netheritePickaxeDurability || 0, 360);
       mc.xp += 75;
