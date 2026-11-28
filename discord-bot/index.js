@@ -2235,7 +2235,8 @@ function getMinecraftActionState(mc) {
     canCraftDiamondAxe: mc.hasCraftingTable && mc.diamonds >= 3 && mc.sticks >= 2 && !mc.hasDiamondAxe,
     canCraftNetheriteAxe: mc.hasCraftingTable && mc.netheriteScrap >= 2 && mc.sticks >= 2 && !mc.hasNetheriteAxe,
     canRepairTool: (mc.hasWoodPickaxe && mc.wood >= 3) || (mc.hasStonePickaxe && mc.stone >= 6) || (mc.hasIronPickaxe && (mc.ironIngot >= 3 || mc.netheriteScrap >= 1)) || (mc.hasDiamondPickaxe && mc.diamonds >= 2) || (mc.hasNetheritePickaxe && mc.netheriteScrap >= 1),
-    canBuildNetherPortal: mc.obsidian >= 12 && mc.hasFlintAndSteel && !mc.hasNetherPortal,
+    canBuildNetherPortal: mc.obsidian >= 12 && !mc.hasNetherPortalFrame && !mc.hasNetherPortal,
+    canLightNetherPortal: Boolean(mc.hasNetherPortalFrame) && Boolean(mc.hasFlintAndSteel) && !mc.hasNetherPortal,
     canCraftEye: mc.blazeRods >= 1 && mc.enderPearls >= 1,
     canOpenEndPortal: mc.eyesOfEnder >= 12 && !mc.hasEndPortal,
     canVillageSell: world === "overworld" && mc.currentBiome === "village" && mc.villagerReady && (mc.wood >= 20 || mc.stone >= 16 || mc.ironIngot >= 4),
@@ -2340,7 +2341,7 @@ function buildMinecraftView(userId) {
       { name: "🔋 Énergie", value: `${Math.max(0, Math.floor(mc.energy || 0))}/100`, inline: true },
       { name: "⏱️ Repos", value: st.canRest ? "Disponible" : formatShortDuration(st.restWaitMs), inline: true },
       { name: "☠️ État", value: deathInfo, inline: true },
-      { name: "🧰 Atelier", value: `Table de craft: ${mc.hasCraftingTable ? "Oui" : "Non"}\nFour: ${mc.hasFurnace ? "Oui" : "Non"}\nBriquet: ${mc.hasFlintAndSteel ? "Oui" : "Non"}\nPortail Nether: ${mc.hasNetherPortal ? "Oui" : "Non"}\nPortail End: ${mc.hasEndPortal ? "Oui" : "Non"}`, inline: false },
+      { name: "🧰 Atelier", value: `Table de craft: ${mc.hasCraftingTable ? "Oui" : "Non"}\nFour: ${mc.hasFurnace ? "Oui" : "Non"}\nBriquet: ${mc.hasFlintAndSteel ? "Oui" : "Non"}\nPortail Nether: ${mc.hasNetherPortal ? "Allumé" : (mc.hasNetherPortalFrame ? "Cadre construit — à allumer" : "Non construit")}\nPortail End: ${mc.hasEndPortal ? "Oui" : "Non"}`, inline: false },
       { name: "🎒 Équipement", value: `Pioche: ${pickLabel}\nÉpée: ${swordLabel}\nHache: ${axeLabel}`, inline: false },
       { name: "⛏️ Outils", value: toolText, inline: false },
       { name: "🗡️ Armes", value: weaponText, inline: false },
@@ -2496,7 +2497,8 @@ function buildMinecraftSubmenuView(userId, menuId) {
     )];
   } else if (menuId === "craft_portals") {
     rows = [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("mc_build_nether_portal").setLabel("🧱 Portail Nether").setStyle(ButtonStyle.Primary).setDisabled(!st.canBuildNetherPortal),
+      new ButtonBuilder().setCustomId("mc_build_nether_portal").setLabel(mc.hasNetherPortalFrame || mc.hasNetherPortal ? "🧱 Cadre construit" : "🧱 Construire (12 obsidiennes)").setStyle(ButtonStyle.Primary).setDisabled(!st.canBuildNetherPortal),
+      new ButtonBuilder().setCustomId("mc_light_nether_portal").setLabel(mc.hasNetherPortal ? "🔥 Portail allumé" : "🔥 Allumer le portail").setStyle(ButtonStyle.Success).setDisabled(!st.canLightNetherPortal),
       new ButtonBuilder().setCustomId("mc_open_end_portal").setLabel("🌀 Portail End").setStyle(ButtonStyle.Danger).setDisabled(!st.canOpenEndPortal)
     )];
   } else if (menuId === "repair") {
@@ -8170,6 +8172,7 @@ async function handleZodiComponentInteraction(interaction) {
       interaction.customId === "mc_world_nether" ||
       interaction.customId === "mc_world_end" ||
       interaction.customId === "mc_build_nether_portal" ||
+      interaction.customId === "mc_light_nether_portal" ||
       interaction.customId === "mc_enter_nether" ||
       interaction.customId === "mc_craft_eye" ||
       interaction.customId === "mc_open_end_portal" ||
@@ -8302,6 +8305,8 @@ async function handleZodiComponentInteraction(interaction) {
         interaction.customId !== "mc_world_overworld" &&
         interaction.customId !== "mc_world_nether" &&
         interaction.customId !== "mc_world_end" &&
+        interaction.customId !== "mc_build_nether_portal" &&
+        interaction.customId !== "mc_light_nether_portal" &&
         interaction.customId !== "mc_convert_emerald" &&
         interaction.customId !== "mc_mob_attack" &&
         interaction.customId !== "mc_mob_flee" &&
@@ -9142,13 +9147,19 @@ async function handleZodiComponentInteraction(interaction) {
         notice = `✨ Tu voyages vers l'End. ⏱️ Prochain voyage: ${formatShortDuration(travelCooldown)}.`;
       }
     } else if (interaction.customId === "mc_build_nether_portal") {
-      if (mc.hasNetherPortal) return interaction.reply({ content: "❌ Le portail du Nether est déjà construit.", ephemeral: true });
-      if (!mc.hasFlintAndSteel) return interaction.reply({ content: "❌ Il faut un briquet (silex + lingot de fer).", ephemeral: true });
-      if (mc.obsidian < 12) return interaction.reply({ content: "❌ Il faut 12 obsidiennes.", ephemeral: true });
+      if (mc.hasNetherPortal) return interaction.reply({ content: "❌ Le portail du Nether est déjà allumé.", ephemeral: true });
+      if (mc.hasNetherPortalFrame) return interaction.reply({ content: "❌ Le cadre est déjà construit. Utilise « Allumer le portail ».", ephemeral: true });
+      if ((mc.obsidian || 0) < 12) return interaction.reply({ content: "❌ Il faut 12 obsidiennes.", ephemeral: true });
       mc.obsidian -= 12;
+      mc.hasNetherPortalFrame = true;
+      notice = "🧱 Cadre du portail construit avec 12 obsidiennes. Il ne reste qu'à l'allumer avec ton briquet.";
+    } else if (interaction.customId === "mc_light_nether_portal") {
+      if (mc.hasNetherPortal) return interaction.reply({ content: "❌ Le portail du Nether est déjà allumé.", ephemeral: true });
+      if (!mc.hasNetherPortalFrame) return interaction.reply({ content: "❌ Construis d'abord le cadre avec 12 obsidiennes.", ephemeral: true });
+      if (!mc.hasFlintAndSteel) return interaction.reply({ content: "❌ Il faut un briquet pour allumer le portail.", ephemeral: true });
       mc.hasNetherPortal = true;
       mc.xp += 55;
-      notice = "🧱 Portail du Nether construit. Le briquet permet de l'activer.";
+      notice = "🔥 Portail du Nether allumé ! Tu peux maintenant voyager vers le Nether.";
     } else if (interaction.customId === "mc_enter_nether") {
       if (!mc.hasNetherPortal) return interaction.reply({ content: "❌ Construis d'abord le portail du Nether.", ephemeral: true });
       mc.world = "nether";
@@ -9509,7 +9520,7 @@ async function handleZodiComponentInteraction(interaction) {
       notice = `${notice} ⏱️ Prochaine exploration: ${formatShortDuration(exploreCooldown)}.`;
     }
 
-    if (!died && !isSelectAction && interaction.customId !== "mc_convert_emerald") {
+    if (!died && !isSelectAction && interaction.customId !== "mc_convert_emerald" && interaction.customId !== "mc_build_nether_portal" && interaction.customId !== "mc_light_nether_portal") {
       const phaseNote = advanceMinecraftAction(mc);
       if (phaseNote) notice = `${notice} ${phaseNote}`;
     }
