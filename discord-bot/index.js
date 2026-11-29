@@ -15147,6 +15147,7 @@ process.on('unhandledRejection', err => {
 });
 
 
+// TEST SYNC GITHUB -> REPLIT : commentaire sans impact sur le fonctionnement.
 // Pour démarrer le bot sur VS Code, utilise la commande : node index.js
 
 
