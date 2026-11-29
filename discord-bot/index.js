@@ -2473,7 +2473,7 @@ function buildMinecraftSubmenuView(userId, menuId) {
       new ButtonBuilder().setCustomId("mc_menu_craft_tools").setLabel("🧰 Outils").setStyle(ButtonStyle.Success).setDisabled(!mc.hasCraftingTable),
       new ButtonBuilder().setCustomId("mc_menu_craft_weapons").setLabel("⚔️ Armes").setStyle(ButtonStyle.Primary).setDisabled(!mc.hasCraftingTable),
       new ButtonBuilder().setCustomId("mc_menu_craft_armors").setLabel("🛡️ Armures").setStyle(ButtonStyle.Primary).setDisabled(!mc.hasCraftingTable),
-      new ButtonBuilder().setCustomId("mc_menu_craft_portals").setLabel("🌀 Portail").setStyle(ButtonStyle.Danger).setDisabled(!mc.hasCraftingTable)
+      new ButtonBuilder().setCustomId("mc_menu_craft_portals").setLabel("🌀 Portail").setStyle(ButtonStyle.Danger)
     )];
   } else if (menuId === "craft_items") {
     rows = [new ActionRowBuilder().addComponents(
