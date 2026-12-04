@@ -65,6 +65,8 @@ const BOT_STATUS_FILE = path.join(__dirname, "bot_status.json");
 const actionLogMap = new Map();
 const ACTION_LOG_MAX = 80;
 const zodiChatMemoryMap = new Map();
+const processedZodiAiMessages = new Map();
+const ZODI_MESSAGE_LOCK_DIR = path.join(__dirname, ".zodi-message-locks");
 const ZODI_CHAT_MEMORY_TTL_MS = 45 * 60 * 1000;
 const ZODI_OLLAMA_HISTORY_ITEMS = 10;
 const ZODI_OLLAMA_TIMEOUT_MS = Math.max(15000, Number(process.env.OLLAMA_TIMEOUT_MS) || 90000);
@@ -6783,10 +6785,43 @@ zodiClient.on("messageCreate", msg => {
   handleBotIncomingMessage(msg).catch(e => console.error("Présence automatique :", e));
 });
 
+// Réserve chaque message une seule fois, même si deux processus Replit le reçoivent simultanément.
+function claimZodiAiMessage(messageId) {
+  const now = Date.now();
+  const previous = processedZodiAiMessages.get(messageId);
+  if (previous && now - previous < 180000) return false;
+  processedZodiAiMessages.set(messageId, now);
+  if (processedZodiAiMessages.size > 1500) {
+    for (const [id, at] of processedZodiAiMessages) {
+      if (now - at >= 180000) processedZodiAiMessages.delete(id);
+    }
+  }
+  try {
+    fs.mkdirSync(ZODI_MESSAGE_LOCK_DIR, { recursive: true });
+    const lockPath = path.join(ZODI_MESSAGE_LOCK_DIR, `${messageId}.lock`);
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      fs.writeFileSync(fd, String(now));
+      fs.closeSync(fd);
+    } catch (error) {
+      if (error?.code === "EEXIST") return false;
+      throw error;
+    }
+    const cleanup = setTimeout(() => {
+      try { fs.unlinkSync(lockPath); } catch (e) {}
+    }, 180000);
+    cleanup.unref?.();
+  } catch (error) {
+    console.error("Verrou anti-doublon Zodi indisponible :", error?.message || error);
+  }
+  return true;
+}
+
 // Mention native du bot : déclenche la conversation IA dans les serveurs et les DM.
 zodiClient.on("messageCreate", async msg => {
   if (msg.author.bot || msg.webhookId || !zodiClient.user) return;
   if (!msg.mentions?.users?.has(zodiClient.user.id)) return;
+  if (!claimZodiAiMessage(msg.id)) return;
 
   if (maintenanceModeEnabled && !isAdminUser(msg.author.id)) {
     await msg.reply({ content: "🛠️ Le bot est en maintenance.", allowedMentions: { repliedUser: false } }).catch(() => {});
@@ -13930,25 +13965,26 @@ function getZodiOllamaModel() {
   return model || "llama3.2:3b";
 }
 
+function getZodiOpenRouterApiKey() {
+  return String(process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY || "").trim();
+}
+
 function getZodiOpenAIModel() {
-  const configured = String(process.env.OPENAI_MODEL || "").trim();
-  if (configured) return configured;
-  if (isZodiOpenRouterConfig()) return "openai/gpt-5";
-  return "gpt-5.5";
+  const configured = String(process.env.OPENROUTER_MODEL || process.env.OPENAI_MODEL || "").trim();
+  return configured || "openai/gpt-5";
 }
 
 function isZodiOpenRouterConfig() {
-  const key = String(process.env.OPENAI_API_KEY || "").trim();
-  const base = String(process.env.OPENAI_BASE_URL || process.env.OPENAI_API_BASE_URL || "").trim();
-  return /^sk-or-/i.test(key) || /openrouter\.ai/i.test(base);
+  const key = getZodiOpenRouterApiKey();
+  const base = String(process.env.OPENROUTER_BASE_URL || process.env.OPENAI_BASE_URL || process.env.OPENAI_API_BASE_URL || "").trim();
+  return Boolean(key) && (/^sk-or-/i.test(key) || Boolean(process.env.OPENROUTER_API_KEY) || /openrouter\.ai/i.test(base));
 }
 
 function getZodiOpenAIBaseUrl() {
-  let base = String(process.env.OPENAI_BASE_URL || process.env.OPENAI_API_BASE_URL || "").trim();
-  if (!base && isZodiOpenRouterConfig()) base = "https://openrouter.ai/api/v1";
-  if (!base) base = "https://api.openai.com/v1";
-  if (!base) base = "https://api.openai.com/v1";
-  if (!/^https?:\/\//i.test(base)) base = `https://${base}`;
+  const configured = String(process.env.OPENROUTER_BASE_URL || "").trim();
+  const legacy = String(process.env.OPENAI_BASE_URL || process.env.OPENAI_API_BASE_URL || "").trim();
+  const base = configured || (/openrouter\.ai/i.test(legacy) ? legacy : "https://openrouter.ai/api/v1");
+  if (!/^https?:\/\//i.test(base)) return `https://${base}`.replace(/\/+$/, "");
   return base.replace(/\/+$/, "");
 }
 
@@ -13966,14 +14002,11 @@ function getZodiOpenAICandidateModels() {
 }
 
 function getZodiAiProvider() {
-  const raw = String(process.env.ZODI_AI_PROVIDER || "").trim().toLowerCase();
-  if (raw) return raw;
-  return process.env.OPENAI_API_KEY ? "openai" : "ollama";
+  return "openrouter";
 }
 
 function shouldUseZodiOpenAI() {
-  const provider = getZodiAiProvider();
-  return Boolean(process.env.OPENAI_API_KEY) && !["ollama", "local", "offline", "none"].includes(provider);
+  return Boolean(getZodiOpenRouterApiKey());
 }
 
 function getZodiTimeZone() {
@@ -14216,8 +14249,9 @@ function postZodiOllamaJson(route, payload) {
 
 function postZodiOpenAIJson(route, payload) {
   return new Promise((resolve, reject) => {
-    if (!process.env.OPENAI_API_KEY) {
-      reject(new Error("OPENAI_API_KEY manquant."));
+    const apiKey = getZodiOpenRouterApiKey();
+    if (!apiKey) {
+      reject(new Error("Clé OpenRouter manquante : configure OPENROUTER_API_KEY dans Replit Secrets."));
       return;
     }
 
@@ -14234,7 +14268,7 @@ function postZodiOpenAIJson(route, payload) {
     const headers = {
       "Content-Type": "application/json",
       "Content-Length": Buffer.byteLength(body),
-      "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`
+      "Authorization": `Bearer ${getZodiOpenRouterApiKey()}`
     };
     if (process.env.OPENAI_ORG_ID) headers["OpenAI-Organization"] = process.env.OPENAI_ORG_ID;
     if (process.env.OPENAI_PROJECT_ID) headers["OpenAI-Project"] = process.env.OPENAI_PROJECT_ID;
@@ -14417,18 +14451,16 @@ async function buildZodiChatReply({ userId, prompt, requestedTopic = "free" }) {
       pendingQuestion: null
     });
   }
-  if (shouldUseZodiOpenAI()) {
-    try {
-      return await buildZodiOpenAIReply({ userId, prompt, requestedTopic });
-    } catch (e) {
-      console.error("buildZodiOpenAIReply error:", e?.message || e);
-    }
+
+  if (!getZodiOpenRouterApiKey()) {
+    throw new Error("Clé OpenRouter absente : configure OPENROUTER_API_KEY dans Replit Secrets.");
   }
+
   try {
-    return await buildZodiOllamaReply({ userId, prompt, requestedTopic });
+    return await buildZodiOpenAIReply({ userId, prompt, requestedTopic });
   } catch (e) {
-    console.error("buildZodiOllamaReply error:", e);
-    return buildZodiLocalChatReply({ userId, prompt, requestedTopic });
+    console.error("OpenRouter indisponible :", e?.message || e);
+    throw new Error("OpenRouter n'a pas pu répondre. Vérifie la clé et le modèle configurés dans Replit Secrets.");
   }
 }
 
