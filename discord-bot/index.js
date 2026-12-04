@@ -7947,6 +7947,7 @@ async function handleZodiComponentInteraction(interaction) {
       try { return interaction.reply({ content: '❌ Accès réservé (admin unique).', ephemeral: true }); } catch (e) { return; }
     }
     maintenanceModeEnabled = interaction.customId === "admin_maintenance_on";
+    saveData();
     if (maintenanceModeEnabled) {
       clearBotAutoPresenceTimer();
       await setBotAutoPresence("dnd");
