@@ -4997,6 +4997,51 @@ function buildPresencePayload(status) {
   };
 }
 
+// Présence automatique : en ligne à la réception d'un message, inactif après 5 minutes.
+const BOT_AUTO_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+let botAutoPresenceTimer = null;
+let botAutoPresenceGeneration = 0;
+
+async function setBotAutoPresence(status) {
+  if (!zodiClient.user) return;
+  try {
+    await zodiClient.user.setPresence(buildPresencePayload(status));
+  } catch (e) {
+    console.error("Impossible de mettre à jour la présence automatique :", e);
+  }
+}
+
+function clearBotAutoPresenceTimer() {
+  botAutoPresenceGeneration++;
+  if (botAutoPresenceTimer) clearTimeout(botAutoPresenceTimer);
+  botAutoPresenceTimer = null;
+}
+
+function scheduleBotAutoIdle() {
+  clearBotAutoPresenceTimer();
+  if (maintenanceModeEnabled || !zodiClient.isReady()) return;
+  const generation = botAutoPresenceGeneration;
+  botAutoPresenceTimer = setTimeout(() => {
+    botAutoPresenceTimer = null;
+    if (!maintenanceModeEnabled && generation === botAutoPresenceGeneration) {
+      setBotAutoPresence("idle").catch(() => {});
+    }
+  }, BOT_AUTO_IDLE_TIMEOUT_MS);
+  botAutoPresenceTimer.unref?.();
+}
+
+async function handleBotIncomingMessage(msg) {
+  if (!msg || msg.author?.bot || msg.webhookId) return;
+  if (maintenanceModeEnabled) {
+    clearBotAutoPresenceTimer();
+    await setBotAutoPresence("dnd");
+    return;
+  }
+  await setBotAutoPresence("online");
+  scheduleBotAutoIdle();
+}
+
+
 function buildBotPowersView() {
   const embed = buildBotPowersEmbed();
   const row1 = new ActionRowBuilder().addComponents(
@@ -6714,8 +6759,13 @@ setInterval(() => {
 zodiClient.once("ready", async () => {
   console.log("Zodi Bot connecte !");
   await clearUiBindingMessage().catch(() => {});
-  const savedStatus = loadBotStatus();
-  try { await zodiClient.user.setPresence(buildPresencePayload(savedStatus || "online")); } catch (e) {}
+  if (maintenanceModeEnabled) {
+    await setBotAutoPresence("dnd");
+    saveBotStatus("dnd");
+  } else {
+    await setBotAutoPresence("online");
+    scheduleBotAutoIdle();
+  }
   await applyBotProfileSettings().catch(() => {});
   await enforceAllowedGuilds().catch(() => {});
   processCyberSecurityTimers().catch(() => {});
@@ -6730,6 +6780,10 @@ zodiClient.on("guildCreate", async guild => {
 // ==========================
 // MESSAGE COMMANDS
 // ==========================
+zodiClient.on("messageCreate", msg => {
+  handleBotIncomingMessage(msg).catch(e => console.error("Présence automatique :", e));
+});
+
 zodiClient.on("messageCreate", async msg => {
   if (!msg.guild || msg.author.bot) return;
 
@@ -7893,6 +7947,15 @@ async function handleZodiComponentInteraction(interaction) {
       try { return interaction.reply({ content: '❌ Accès réservé (admin unique).', ephemeral: true }); } catch (e) { return; }
     }
     maintenanceModeEnabled = interaction.customId === "admin_maintenance_on";
+    if (maintenanceModeEnabled) {
+      clearBotAutoPresenceTimer();
+      await setBotAutoPresence("dnd");
+      saveBotStatus("dnd");
+    } else {
+      await setBotAutoPresence("online");
+      saveBotStatus("online");
+      scheduleBotAutoIdle();
+    }
     try {
       if (maintenanceModeEnabled) {
         await interaction.channel.send(`🛠️ Maintenance activée par <@${interaction.user.id}>.`);
