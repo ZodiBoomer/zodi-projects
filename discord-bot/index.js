@@ -6719,6 +6719,8 @@ zodiClient.once("ready", async () => {
   await applyBotProfileSettings().catch(() => {});
   await enforceAllowedGuilds().catch(() => {});
   processCyberSecurityTimers().catch(() => {});
+  // Notify the administrator by DM only after Discord confirms the bot is ready.
+  await sendRestartCompletedNotice();
 });
 
 zodiClient.on("guildCreate", async guild => {
