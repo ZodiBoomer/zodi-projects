@@ -6817,10 +6817,23 @@ function claimZodiAiMessage(messageId) {
   return true;
 }
 
-// Mention native du bot : déclenche la conversation IA dans les serveurs et les DM.
+// Mentions natives ET réponses Discord aux messages de Zodi : disponibles en serveur et en DM.
 zodiClient.on("messageCreate", async msg => {
   if (msg.author.bot || msg.webhookId || !zodiClient.user) return;
-  if (!msg.mentions?.users?.has(zodiClient.user.id)) return;
+
+  const isMention = Boolean(msg.mentions?.users?.has(zodiClient.user.id));
+  let repliedToZodi = null;
+  if (msg.reference?.messageId) {
+    try {
+      const referenced = msg.referencedMessage || await msg.fetchReference();
+      if (referenced?.author?.id === zodiClient.user.id) repliedToZodi = referenced;
+    } catch (error) {
+      console.warn("Impossible de récupérer le message auquel l'utilisateur répond :", error?.message || error);
+    }
+  }
+
+  // On ne traite que les mentions directes ou les réponses à un message écrit par Zodi.
+  if (!isMention && !repliedToZodi) return;
   if (!claimZodiAiMessage(msg.id)) return;
 
   if (maintenanceModeEnabled && !isAdminUser(msg.author.id)) {
@@ -6828,13 +6841,23 @@ zodiClient.on("messageCreate", async msg => {
     return;
   }
 
-  const prompt = String(msg.content || "")
+  let prompt = String(msg.content || "")
     .replace(new RegExp("<@!?" + zodiClient.user.id + ">", "g"), " ")
     .replace(/\s+/g, " ")
     .trim();
 
+  // Le message de Zodi auquel l'utilisateur répond est transmis comme contexte explicite à l'IA.
+  if (repliedToZodi) {
+    const quotedContext = String(repliedToZodi.content || "").trim();
+    if (quotedContext) {
+      prompt = prompt
+        ? "Tu réponds précisément à ce message précédent de Zodi :\n« " + quotedContext + " »\n\nVoici ma réponse : " + prompt
+        : "Reprends et précise ton message précédent :\n« " + quotedContext + " »";
+    }
+  }
+
   if (!prompt) {
-    await msg.reply({ content: "Je t'écoute ! Écris ton message après ma mention.", allowedMentions: { repliedUser: false } }).catch(() => {});
+    await msg.reply({ content: "Je t'écoute ! Écris ton message ou réponds directement à l'un de mes messages.", allowedMentions: { repliedUser: false } }).catch(() => {});
     return;
   }
 
@@ -6857,7 +6880,7 @@ zodiClient.on("messageCreate", async msg => {
       await msg.channel.send({ content: chunk, allowedMentions: { parse: [] } });
     }
   } catch (e) {
-    console.error("Mention IA Zodi :", e?.message || e);
+    console.error("Conversation IA Zodi :", e?.message || e);
     await msg.reply({
       content: "❌ Je n'arrive pas à joindre l'IA pour le moment. Réessaie dans un instant.",
       allowedMentions: { repliedUser: false }
