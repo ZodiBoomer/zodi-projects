@@ -4181,10 +4181,9 @@ function buildRefreshButton() {
 function buildMainMenuView() {
   const embed = new EmbedBuilder()
     .setTitle("\u{1F916} Zodi - Menu Principal")
-    .setDescription("\u{1F4AC} Discuter avec Zodi\n\u{1F3AE} Jeux");
+    .setDescription("\u{1F3AE} Jeux");
 
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId("menu_zodi_chat").setLabel("\u{1F4AC} Discuter avec Zodi").setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId("menu_jeux").setLabel("\u{1F3AE} Jeux").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("admin_entry").setLabel("\u{1F512} Admin").setStyle(ButtonStyle.Danger)
   );
@@ -6784,14 +6783,65 @@ zodiClient.on("messageCreate", msg => {
   handleBotIncomingMessage(msg).catch(e => console.error("Présence automatique :", e));
 });
 
+// Mention native du bot : déclenche la conversation IA dans les serveurs et les DM.
 zodiClient.on("messageCreate", async msg => {
-  if (!msg.guild || msg.author.bot) return;
+  if (msg.author.bot || msg.webhookId || !zodiClient.user) return;
+  if (!msg.mentions?.users?.has(zodiClient.user.id)) return;
 
-  try { updateFalseOfflineFlag(msg.author.id, msg.member?.presence?.status || "offline"); } catch (e) {}
+  if (maintenanceModeEnabled && !isAdminUser(msg.author.id)) {
+    await msg.reply({ content: "🛠️ Le bot est en maintenance.", allowedMentions: { repliedUser: false } }).catch(() => {});
+    return;
+  }
 
-  if (!msg.content.startsWith("Zodi ")) return;
+  const prompt = String(msg.content || "")
+    .replace(new RegExp("<@!?" + zodiClient.user.id + ">", "g"), " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
-  const cmd = msg.content.slice(5).trim().toLowerCase();
+  if (!prompt) {
+    await msg.reply({ content: "Je t'écoute ! Écris ton message après ma mention.", allowedMentions: { repliedUser: false } }).catch(() => {});
+    return;
+  }
+
+  try {
+    await msg.channel.sendTyping?.().catch(() => {});
+    const answer = await buildZodiChatReply({
+      userId: msg.author.id,
+      prompt,
+      requestedTopic: "free"
+    });
+    const chunks = [];
+    let remaining = String(answer || "");
+    while (remaining.length > 0) {
+      chunks.push(remaining.slice(0, 1900));
+      remaining = remaining.slice(1900);
+    }
+    if (!chunks.length) chunks.push("Je n'ai pas réussi à formuler une réponse.");
+    await msg.reply({ content: chunks.shift(), allowedMentions: { parse: [], repliedUser: false } });
+    for (const chunk of chunks) {
+      await msg.channel.send({ content: chunk, allowedMentions: { parse: [] } });
+    }
+  } catch (e) {
+    console.error("Mention IA Zodi :", e?.message || e);
+    await msg.reply({
+      content: "❌ Je n'arrive pas à joindre l'IA pour le moment. Réessaie dans un instant.",
+      allowedMentions: { repliedUser: false }
+    }).catch(() => {});
+  }
+});
+
+zodiClient.on("messageCreate", async msg => {
+  if (msg.author.bot || msg.webhookId) return;
+
+  const commandMatch = String(msg.content || "").match(/^zodi\s+([\s\S]*)$/i);
+  if (!commandMatch) return;
+  const cmd = commandMatch[1].trim().toLowerCase();
+
+  if (msg.guild) {
+    try { updateFalseOfflineFlag(msg.author.id, msg.member?.presence?.status || "offline"); } catch (e) {}
+  } else if (cmd !== "/") {
+    return;
+  }
   if (maintenanceModeEnabled && !isAdminUser(msg.author.id)) {
     try { await msg.reply("🛠️ Le bot est en maintenance."); } catch (e) {}
     return;
@@ -6827,6 +6877,9 @@ zodiClient.on("messageCreate", async msg => {
     if (menuMsg?.id) zodiOwnerMap.set(menuMsg.id, msg.author.id);
     return msg.delete().catch(() => {});
   }
+
+  // Les autres commandes restent réservées aux salons de serveur.
+  if (!msg.guild) return;
 
   // (Le menu admin texte "/2" a été retiré et utilise le bouton Admin dans le menu principal.)
 
@@ -11850,10 +11903,9 @@ async function handleZodiComponentInteraction(interaction) {
 
     const embed = new EmbedBuilder()
       .setTitle("\u{1F916} Zodi - Menu Principal")
-      .setDescription("\u{1F4AC} Discuter avec Zodi\n\u{1F3AE} Jeux");
+      .setDescription("\u{1F3AE} Jeux");
 
     const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("menu_zodi_chat").setLabel("\u{1F4AC} Discuter avec Zodi").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("menu_jeux").setLabel("\u{1F3AE} Jeux").setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId("admin_entry").setLabel("\u{1F512} Admin").setStyle(ButtonStyle.Danger)
     );
