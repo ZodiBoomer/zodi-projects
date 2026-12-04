@@ -4997,8 +4997,8 @@ function buildPresencePayload(status) {
   };
 }
 
-// Présence automatique : en ligne à la réception d'un message, inactif après 5 minutes.
-const BOT_AUTO_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+// Présence automatique : en ligne à la réception d'un message, inactif après 1 minute.
+const BOT_AUTO_IDLE_TIMEOUT_MS = 1 * 60 * 1000;
 let botAutoPresenceTimer = null;
 let botAutoPresenceGeneration = 0;
 
