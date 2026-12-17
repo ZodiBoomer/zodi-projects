@@ -8318,9 +8318,11 @@ async function handleZodiComponentInteraction(interaction) {
         { name: "Total", value: `**${results.reduce((a, b) => a + b, 0)}**`, inline: true }
       );
     }
-    const rowFaces = new ActionRowBuilder().addComponents(
-      ...[6, 8, 10, 12, 20].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary)),
-      new ButtonBuilder().setCustomId("dice_faces_100").setLabel("D100").setStyle(settings.faces === 100 ? ButtonStyle.Success : ButtonStyle.Secondary)
+    const rowFaces1 = new ActionRowBuilder().addComponents(
+      ...[2, 4, 6, 8, 10].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary))
+    );
+    const rowFaces2 = new ActionRowBuilder().addComponents(
+      ...[12, 20, 100].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary))
     );
     const rowCount = new ActionRowBuilder().addComponents(
       ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
@@ -8330,7 +8332,7 @@ async function handleZodiComponentInteraction(interaction) {
       new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour aux jeux").setStyle(ButtonStyle.Secondary),
       buildRefreshButton()
     );
-    return interaction.update({ embeds: [embed], components: [rowFaces, rowCount, rowActions] });
+    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowActions] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
