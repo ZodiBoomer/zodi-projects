@@ -8269,13 +8269,13 @@ async function handleZodiComponentInteraction(interaction) {
       new ButtonBuilder().setCustomId("jeu_minecraft").setLabel("\ud83c\udf0f Minecraft").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("jeu_pokemon").setLabel("\ud83c\udf0e Pokemon").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("jeu_dongon").setLabel("\ud83e\udde8 Donjon").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("jeu_calcule").setLabel("\u{1F9EE} Calcul").setStyle(ButtonStyle.Success)
+      new ButtonBuilder().setCustomId("jeu_calcule").setLabel("\u{1F9EE} Calcul").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🎲 Hasard").setStyle(ButtonStyle.Success)
     );
     const row3 = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("menu_jeux_argent").setLabel("\u{1F4B8} Jeux d'argent").setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId("jeu_apocalipse_zombi").setLabel("\ud83e\udddf\u200d\u2642\ufe0f Apocalypse Zombie").setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId("jeu_horoscope").setLabel("🔮 Horoscope").setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🎲 Hasard").setStyle(ButtonStyle.Success)
     );
     const row4 = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("jeu_back").setLabel("\u{1F519} Retour").setStyle(ButtonStyle.Secondary),
@@ -8327,12 +8327,15 @@ async function handleZodiComponentInteraction(interaction) {
     const rowCount = new ActionRowBuilder().addComponents(
       ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
     );
-    const rowActions = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary),
+    const rowRoll = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary)
+    );
+    // Navigation toujours regroupée tout en bas de chaque onglet.
+    const rowBottom = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour aux jeux").setStyle(ButtonStyle.Secondary),
       buildRefreshButton()
     );
-    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowActions] });
+    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRoll, rowBottom] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
