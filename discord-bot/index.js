@@ -8380,7 +8380,7 @@ async function handleZodiComponentInteraction(interaction) {
       const piles = results.filter(result => result === "Pile").length;
       const faces = results.length - piles;
       embed.addFields(
-        { name: "Résultat de chaque lancer", value: results.map((result, i) => `🪙 Lancer ${i + 1} : **${result}**`).join("\\n"), inline: false },
+        { name: "Résultat de chaque lancer", value: results.map((result, i) => `🪙 Lancer ${i + 1} : **${result}**`).join("\n"), inline: false },
         { name: "Total", value: `Pile : **${piles}** | Face : **${faces}**`, inline: true }
       );
     }
