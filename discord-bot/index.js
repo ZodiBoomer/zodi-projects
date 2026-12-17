@@ -8288,7 +8288,23 @@ async function handleZodiComponentInteraction(interaction) {
   // --------------------------
   // 🎲 HASARD — DÉS CONFIGURABLES
   // --------------------------
-  if (interaction.customId === "menu_hasard" ||
+  if (interaction.customId === "menu_hasard") {
+    const embed = new EmbedBuilder()
+      .setTitle("🎲 Jeux de hasard")
+      .setDescription("Choisis un jeu de hasard.")
+      .setColor(0x5865f2);
+    const rowGames = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("game_dice").setLabel("🎲 Dés").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("coin_menu").setLabel("🪙 Pile ou face").setStyle(ButtonStyle.Primary)
+    );
+    const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
+      buildRefreshButton()
+    );
+    return interaction.update({ embeds: [embed], components: [rowGames, rowBottom] });
+  }
+
+  if (interaction.customId === "game_dice" ||
       interaction.customId.startsWith("dice_faces_") ||
       interaction.customId.startsWith("dice_count_") ||
       interaction.customId === "dice_roll") {
@@ -8336,6 +8352,49 @@ async function handleZodiComponentInteraction(interaction) {
       buildRefreshButton()
     );
     return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRoll, rowBottom] });
+  }
+
+  // --------------------------
+  // 🪙 HASARD — PILE OU FACE
+  // Même mécanique que les dés : quantité configurable, lancer, résultats,
+  // puis boutons Retour et Rafraîchir regroupés tout en bas.
+  // --------------------------
+  if (interaction.customId === "coin_menu" ||
+      interaction.customId.startsWith("coin_count_") ||
+      interaction.customId === "coin_roll") {
+    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1 };
+    if (interaction.customId.startsWith("coin_count_")) {
+      const count = Number(interaction.customId.slice("coin_count_".length));
+      if ([1, 2, 3, 5, 10].includes(count)) settings.count = count;
+    }
+    diceGameSettings.set(userId, settings);
+    const results = interaction.customId === "coin_roll"
+      ? Array.from({ length: settings.count }, () => Math.random() < 0.5 ? "Pile" : "Face")
+      : null;
+    const embed = new EmbedBuilder()
+      .setTitle("🪙 Jeux de hasard — Pile ou face")
+      .setColor(0x5865f2)
+      .setDescription("Choisis combien de pièces lancer, puis lance !")
+      .addFields({ name: "Nombre de lancers", value: String(settings.count), inline: true });
+    if (results) {
+      const piles = results.filter(result => result === "Pile").length;
+      const faces = results.length - piles;
+      embed.addFields(
+        { name: "Résultat de chaque lancer", value: results.map((result, i) => `🪙 Lancer ${i + 1} : **${result}**`).join("\\n"), inline: false },
+        { name: "Total", value: `Pile : **${piles}** | Face : **${faces}**`, inline: true }
+      );
+    }
+    const rowCount = new ActionRowBuilder().addComponents(
+      ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_count_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
+    );
+    const rowRoll = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("coin_roll").setLabel("🪙 Lancer").setStyle(ButtonStyle.Primary)
+    );
+    const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
+      buildRefreshButton()
+    );
+    return interaction.update({ embeds: [embed], components: [rowCount, rowRoll, rowBottom] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
