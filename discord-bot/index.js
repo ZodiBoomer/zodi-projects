@@ -8360,9 +8360,12 @@ async function handleZodiComponentInteraction(interaction) {
     const rowFaces2 = new ActionRowBuilder().addComponents(...[12, 20, 100].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
     const rowCount = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
     const rowRolls = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_rolls_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.rolls === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
-    const rowRoll = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary));
-    const rowBottom = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary), buildRefreshButton());
-    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRolls, rowRoll, rowBottom] });
+    const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
+      buildRefreshButton()
+    );
+    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRolls, rowBottom] });
   }
 
   // 🪙 Pile ou face : nombre de pièces et nombre de séries configurables.
@@ -8398,9 +8401,12 @@ async function handleZodiComponentInteraction(interaction) {
     }
     const rowCount = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_count_${n}`).setLabel(`${n} pièce${n > 1 ? "s" : ""}`).setStyle(settings.coinCount === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
     const rowRolls = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_rolls_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.coinRolls === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
-    const rowRoll = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("coin_roll").setLabel("🪙 Lancer").setStyle(ButtonStyle.Primary));
-    const rowBottom = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary), buildRefreshButton());
-    return interaction.update({ embeds: [embed], components: [rowCount, rowRolls, rowRoll, rowBottom] });
+    const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("coin_roll").setLabel("🪙 Lancer").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
+      buildRefreshButton()
+    );
+    return interaction.update({ embeds: [embed], components: [rowCount, rowRolls, rowBottom] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
