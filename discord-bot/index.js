@@ -8314,7 +8314,7 @@ async function handleZodiComponentInteraction(interaction) {
       );
     if (results) {
       embed.addFields(
-        { name: "Résultat de chaque dé", value: results.map((n, i) => `🎲 Dé ${i + 1} : **${n}**`).join("\\n"), inline: false },
+        { name: "Résultat de chaque dé", value: results.map((n, i) => `🎲 Dé ${i + 1} : **${n}**`).join("\n"), inline: false },
         { name: "Total", value: `**${results.reduce((a, b) => a + b, 0)}**`, inline: true }
       );
     }
