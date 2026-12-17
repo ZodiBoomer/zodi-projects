@@ -64,6 +64,8 @@ const ACTION_LOG_FILE = path.join(__dirname, "action_log.json");
 const BOT_STATUS_FILE = path.join(__dirname, "bot_status.json");
 const actionLogMap = new Map();
 const diceGameSettings = new Map();
+// Historique de navigation par utilisateur et message : tous les boutons Retour reviennent à l'écran précédent.
+const menuNavigationHistory = new Map();
 const ACTION_LOG_MAX = 80;
 const zodiChatMemoryMap = new Map();
 const processedZodiAiMessages = new Map();
@@ -7091,6 +7093,22 @@ async function handleZodiComponentInteraction(interaction) {
   if (interaction.type !== InteractionType.MessageComponent) return;
   const userId = interaction.user.id;
   const customId = typeof interaction.customId === "string" ? interaction.customId : "";
+  if (interaction.type === InteractionType.MessageComponent && interaction.message) {
+    const historyKey = `${userId}:${interaction.message.id}`;
+    const stack = menuNavigationHistory.get(historyKey) || [];
+    const clickedLabel = String(interaction.component?.label || "");
+    const isBackButton = /(^|_)(back|retour)(_|$)/i.test(customId) || /retour|🔙|↩️/i.test(clickedLabel);
+    if (isBackButton && stack.length) {
+      const previous = stack.pop();
+      menuNavigationHistory.set(historyKey, stack);
+      return interaction.update({ embeds: previous.embeds, components: previous.components });
+    }
+    if (!isBackButton) {
+      stack.push({ embeds: interaction.message.embeds.map(embed => embed), components: interaction.message.components.map(row => row) });
+      if (stack.length > 30) stack.shift();
+      menuNavigationHistory.set(historyKey, stack);
+    }
+  }
   if (customId === "ui_presence_prev" || customId === "ui_presence_next") {
     if (interaction.user.id !== ADMIN_ONLY_USER_ID) {
       try { return interaction.reply({ content: "❌ Accès réservé (admin unique).", ephemeral: true }); } catch (e) { return; }
@@ -8307,94 +8325,88 @@ async function handleZodiComponentInteraction(interaction) {
   if (interaction.customId === "game_dice" ||
       interaction.customId.startsWith("dice_faces_") ||
       interaction.customId.startsWith("dice_count_") ||
+      interaction.customId.startsWith("dice_rolls_") ||
       interaction.customId === "dice_roll") {
-    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1 };
+    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1, rolls: 1, coinCount: 1, coinRolls: 1 };
     if (interaction.customId.startsWith("dice_faces_")) {
       const faces = Number(interaction.customId.slice("dice_faces_".length));
       if ([2, 4, 6, 8, 10, 12, 20, 100].includes(faces)) settings.faces = faces;
     } else if (interaction.customId.startsWith("dice_count_")) {
       const count = Number(interaction.customId.slice("dice_count_".length));
       if ([1, 2, 3, 5, 10].includes(count)) settings.count = count;
+    } else if (interaction.customId.startsWith("dice_rolls_")) {
+      const rolls = Number(interaction.customId.slice("dice_rolls_".length));
+      if ([1, 2, 3, 5, 10].includes(rolls)) settings.rolls = rolls;
     }
     diceGameSettings.set(userId, settings);
     const results = interaction.customId === "dice_roll"
-      ? Array.from({ length: settings.count }, () => Math.floor(Math.random() * settings.faces) + 1)
+      ? Array.from({ length: settings.rolls }, () => Array.from({ length: settings.count }, () => Math.floor(Math.random() * settings.faces) + 1))
       : null;
-    const embed = new EmbedBuilder()
-      .setTitle("🎲 Jeux de hasard — Dés")
-      .setColor(0x5865f2)
-      .setDescription("Choisis le nombre de faces et le nombre de dés, puis lance !")
+    const embed = new EmbedBuilder().setTitle("🎲 Jeux de hasard — Dés").setColor(0x5865f2)
+      .setDescription("Choisis le nombre de faces, de dés et de séries de lancers, puis lance !")
       .addFields(
         { name: "Faces par dé", value: String(settings.faces), inline: true },
-        { name: "Nombre de dés", value: String(settings.count), inline: true }
+        { name: "Dés par lancer", value: String(settings.count), inline: true },
+        { name: "Nombre de lancers", value: String(settings.rolls), inline: true }
       );
     if (results) {
+      const lines = results.map((round, i) => `Lancer ${i + 1} : ${round.map((n, j) => `Dé ${j + 1} = **${n}**`).join(" · ")} — total **${round.reduce((a, b) => a + b, 0)}**`);
       embed.addFields(
-        { name: "Résultat de chaque dé", value: results.map((n, i) => `🎲 Dé ${i + 1} : **${n}**`).join("\n"), inline: false },
-        { name: "Total", value: `**${results.reduce((a, b) => a + b, 0)}**`, inline: true }
+        { name: "Résultats", value: lines.join("\n").slice(0, 1024), inline: false },
+        { name: "Total général", value: `**${results.flat().reduce((a, b) => a + b, 0)}**`, inline: true }
       );
     }
-    const rowFaces1 = new ActionRowBuilder().addComponents(
-      ...[2, 4, 6, 8, 10].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary))
-    );
-    const rowFaces2 = new ActionRowBuilder().addComponents(
-      ...[12, 20, 100].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary))
-    );
-    const rowCount = new ActionRowBuilder().addComponents(
-      ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
-    );
-    const rowRoll = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary)
-    );
-    // Navigation toujours regroupée tout en bas de chaque onglet.
+    const rowFaces1 = new ActionRowBuilder().addComponents(...[2, 4, 6, 8, 10].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
+    const rowFaces2 = new ActionRowBuilder().addComponents(...[12, 20, 100].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
+    const rowCount = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
+    const rowRolls = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_rolls_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.rolls === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
     const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
       buildRefreshButton()
     );
-    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRoll, rowBottom] });
+    return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRolls, rowBottom] });
   }
 
-  // --------------------------
-  // 🪙 HASARD — PILE OU FACE
-  // Même mécanique que les dés : quantité configurable, lancer, résultats,
-  // puis boutons Retour et Rafraîchir regroupés tout en bas.
-  // --------------------------
+  // 🪙 Pile ou face : nombre de pièces et nombre de séries configurables.
   if (interaction.customId === "coin_menu" ||
       interaction.customId.startsWith("coin_count_") ||
+      interaction.customId.startsWith("coin_rolls_") ||
       interaction.customId === "coin_roll") {
-    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1 };
+    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1, rolls: 1, coinCount: 1, coinRolls: 1 };
     if (interaction.customId.startsWith("coin_count_")) {
       const count = Number(interaction.customId.slice("coin_count_".length));
-      if ([1, 2, 3, 5, 10].includes(count)) settings.count = count;
+      if ([1, 2, 3, 5, 10].includes(count)) settings.coinCount = count;
+    } else if (interaction.customId.startsWith("coin_rolls_")) {
+      const rolls = Number(interaction.customId.slice("coin_rolls_".length));
+      if ([1, 2, 3, 5, 10].includes(rolls)) settings.coinRolls = rolls;
     }
     diceGameSettings.set(userId, settings);
     const results = interaction.customId === "coin_roll"
-      ? Array.from({ length: settings.count }, () => Math.random() < 0.5 ? "Pile" : "Face")
+      ? Array.from({ length: settings.coinRolls }, () => Array.from({ length: settings.coinCount }, () => Math.random() < 0.5 ? "Pile" : "Face"))
       : null;
-    const embed = new EmbedBuilder()
-      .setTitle("🪙 Jeux de hasard — Pile ou face")
-      .setColor(0x5865f2)
-      .setDescription("Choisis combien de pièces lancer, puis lance !")
-      .addFields({ name: "Nombre de lancers", value: String(settings.count), inline: true });
+    const embed = new EmbedBuilder().setTitle("🪙 Jeux de hasard — Pile ou face").setColor(0x5865f2)
+      .setDescription("Choisis le nombre de pièces et le nombre de séries, puis lance !")
+      .addFields(
+        { name: "Pièces par lancer", value: String(settings.coinCount), inline: true },
+        { name: "Nombre de lancers", value: String(settings.coinRolls), inline: true }
+      );
     if (results) {
-      const piles = results.filter(result => result === "Pile").length;
-      const faces = results.length - piles;
+      const lines = results.map((round, i) => `Lancer ${i + 1} : ${round.map((result, j) => `Pièce ${j + 1} = **${result}**`).join(" · ")}`);
+      const all = results.flat(), piles = all.filter(result => result === "Pile").length, faces = all.length - piles;
       embed.addFields(
-        { name: "Résultat de chaque lancer", value: results.map((result, i) => `🪙 Lancer ${i + 1} : **${result}**`).join("\n"), inline: false },
-        { name: "Total", value: `Pile : **${piles}** | Face : **${faces}**`, inline: true }
+        { name: "Résultats", value: lines.join("\n").slice(0, 1024), inline: false },
+        { name: "Total général", value: `Pile : **${piles}** | Face : **${faces}**`, inline: true }
       );
     }
-    const rowCount = new ActionRowBuilder().addComponents(
-      ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_count_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
-    );
-    const rowRoll = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("coin_roll").setLabel("🪙 Lancer").setStyle(ButtonStyle.Primary)
-    );
+    const rowCount = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_count_${n}`).setLabel(`${n} pièce${n > 1 ? "s" : ""}`).setStyle(settings.coinCount === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
+    const rowRolls = new ActionRowBuilder().addComponents(...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`coin_rolls_${n}`).setLabel(`${n} lancer${n > 1 ? "s" : ""}`).setStyle(settings.coinRolls === n ? ButtonStyle.Success : ButtonStyle.Secondary)));
     const rowBottom = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("coin_roll").setLabel("🪙 Lancer").setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId("menu_hasard").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
       buildRefreshButton()
     );
-    return interaction.update({ embeds: [embed], components: [rowCount, rowRoll, rowBottom] });
+    return interaction.update({ embeds: [embed], components: [rowCount, rowRolls, rowBottom] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
