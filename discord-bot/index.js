@@ -8332,7 +8332,7 @@ async function handleZodiComponentInteraction(interaction) {
     );
     // Navigation toujours regroupée tout en bas de chaque onglet.
     const rowBottom = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour aux jeux").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
       buildRefreshButton()
     );
     return interaction.update({ embeds: [embed], components: [rowFaces1, rowFaces2, rowCount, rowRoll, rowBottom] });
