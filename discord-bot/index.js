@@ -63,6 +63,7 @@ let uiPendingModal = null;
 const ACTION_LOG_FILE = path.join(__dirname, "action_log.json");
 const BOT_STATUS_FILE = path.join(__dirname, "bot_status.json");
 const actionLogMap = new Map();
+const diceGameSettings = new Map();
 const ACTION_LOG_MAX = 80;
 const zodiChatMemoryMap = new Map();
 const processedZodiAiMessages = new Map();
@@ -8273,7 +8274,8 @@ async function handleZodiComponentInteraction(interaction) {
     const row3 = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("menu_jeux_argent").setLabel("\u{1F4B8} Jeux d'argent").setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId("jeu_apocalipse_zombi").setLabel("\ud83e\udddf\u200d\u2642\ufe0f Apocalypse Zombie").setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId("jeu_horoscope").setLabel("🔮 Horoscope").setStyle(ButtonStyle.Secondary)
+      new ButtonBuilder().setCustomId("jeu_horoscope").setLabel("🔮 Horoscope").setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🎲 Hasard").setStyle(ButtonStyle.Success)
     );
     const row4 = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("jeu_back").setLabel("\u{1F519} Retour").setStyle(ButtonStyle.Secondary),
@@ -8281,6 +8283,54 @@ async function handleZodiComponentInteraction(interaction) {
     );
 
     return interaction.update({ embeds: [embed], components: [row1, row2, row3, row4] });
+  }
+
+  // --------------------------
+  // 🎲 HASARD — DÉS CONFIGURABLES
+  // --------------------------
+  if (interaction.customId === "menu_hasard" ||
+      interaction.customId.startsWith("dice_faces_") ||
+      interaction.customId.startsWith("dice_count_") ||
+      interaction.customId === "dice_roll") {
+    const settings = diceGameSettings.get(userId) || { faces: 6, count: 1 };
+    if (interaction.customId.startsWith("dice_faces_")) {
+      const faces = Number(interaction.customId.slice("dice_faces_".length));
+      if ([2, 4, 6, 8, 10, 12, 20, 100].includes(faces)) settings.faces = faces;
+    } else if (interaction.customId.startsWith("dice_count_")) {
+      const count = Number(interaction.customId.slice("dice_count_".length));
+      if ([1, 2, 3, 5, 10].includes(count)) settings.count = count;
+    }
+    diceGameSettings.set(userId, settings);
+    const results = interaction.customId === "dice_roll"
+      ? Array.from({ length: settings.count }, () => Math.floor(Math.random() * settings.faces) + 1)
+      : null;
+    const embed = new EmbedBuilder()
+      .setTitle("🎲 Jeux de hasard — Dés")
+      .setColor(0x5865f2)
+      .setDescription("Choisis le nombre de faces et le nombre de dés, puis lance !")
+      .addFields(
+        { name: "Faces par dé", value: String(settings.faces), inline: true },
+        { name: "Nombre de dés", value: String(settings.count), inline: true }
+      );
+    if (results) {
+      embed.addFields(
+        { name: "Résultat de chaque dé", value: results.map((n, i) => `🎲 Dé ${i + 1} : **${n}**`).join("\\n"), inline: false },
+        { name: "Total", value: `**${results.reduce((a, b) => a + b, 0)}**`, inline: true }
+      );
+    }
+    const rowFaces = new ActionRowBuilder().addComponents(
+      ...[6, 8, 10, 12, 20].map(n => new ButtonBuilder().setCustomId(`dice_faces_${n}`).setLabel(`D${n}`).setStyle(settings.faces === n ? ButtonStyle.Success : ButtonStyle.Secondary)),
+      new ButtonBuilder().setCustomId("dice_faces_100").setLabel("D100").setStyle(settings.faces === 100 ? ButtonStyle.Success : ButtonStyle.Secondary)
+    );
+    const rowCount = new ActionRowBuilder().addComponents(
+      ...[1, 2, 3, 5, 10].map(n => new ButtonBuilder().setCustomId(`dice_count_${n}`).setLabel(`${n} dé${n > 1 ? "s" : ""}`).setStyle(settings.count === n ? ButtonStyle.Success : ButtonStyle.Secondary))
+    );
+    const rowActions = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("dice_roll").setLabel("🎲 Lancer").setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour aux jeux").setStyle(ButtonStyle.Secondary),
+      buildRefreshButton()
+    );
+    return interaction.update({ embeds: [embed], components: [rowFaces, rowCount, rowActions] });
   }
 
   if (interaction.customId === "jeu_minecraft") {
