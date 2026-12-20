@@ -1,13 +1,13 @@
 {
   "name": "zodibot",
   "version": "1.0.0",
-  "description": "Bot Discord Node.js (discord.js v14), exécuté sur Replit via Replit Secrets.",
+  "description": "Bot Discord Node.js (discord.js v14), déployé depuis le code GitHub sur l’hébergeur configuré.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "start:bot": "node index.js",
     "stop": "node tools/stop.js",
-    "test": "node --check index.js"
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
