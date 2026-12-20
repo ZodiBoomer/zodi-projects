@@ -1,8 +1,8 @@
 {
-  "name": "zodi-projects-replit",
+  "name": "zodi-projects",
   "version": "1.0.0",
   "private": true,
-  "description": "Replit entry point for the ZodiBot Discord bot",
+  "description": "Code source GitHub pour ZodiBot et projets associés, déployés sur leurs hébergeurs configurés.",
   "scripts": {
     "postinstall": "npm --prefix discord-bot ci",
     "start": "npm --prefix discord-bot start",
