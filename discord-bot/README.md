@@ -1,28 +1,23 @@
 # ZodiBot
 
-Bot Discord en Node.js basé sur `discord.js` v14. Le bot est conçu pour tourner en continu sur **Replit Reserved VM**. Electron et le démarrage via fichier `.env` ont été retirés.
+Bot Discord en Node.js basé sur `discord.js` v14. Le code est versionné sur GitHub et exécuté par l’hébergeur configuré pour le bot.
 
-## Démarrage sur Replit
+## Démarrage
 
-1. Importer/synchroniser ce dossier dans Replit.
-2. Ouvrir **Secrets** dans Replit.
-3. Ajouter `DISCORD_TOKEN` avec le nouveau token du bot Discord.
-4. Dans **Publish**, choisir **Reserved VM** et le type **Web server**.
-5. Vérifier que la commande de démarrage est `npm start` et que le port local est `3000`.
-6. Publier, puis contrôler les journaux : le bot doit se connecter à Discord.
+1. Installer les dépendances du dépôt avec `npm ci`.
+2. Définir `DISCORD_TOKEN` dans les variables d’environnement de l’hébergeur.
+3. Démarrer le bot avec `npm start`.
 
-Le code lit directement `process.env.DISCORD_TOKEN`. Replit injecte les valeurs de **Secrets** dans l'environnement du processus. Aucun fichier `.env` n'est lu ou requis. N'ajoute jamais de token dans le code ou dans GitHub.
+Le code lit le token depuis `process.env.DISCORD_TOKEN`. Aucun token ne doit être ajouté au dépôt ni aux fichiers de test.
 
-## Hébergement
+## Commandes
 
-Utiliser **Reserved VM** pour conserver la connexion Discord Gateway en continu. Ne pas utiliser Autoscale ou Scheduled Deployment pour le processus permanent du bot.
+- `npm start` : démarre le bot avec `node index.js`.
+- `npm test` : lance les tests automatisés Node.js.
+- `npm run stop` : exécute l’utilitaire d’arrêt local du projet.
 
-## GitHub et données
+## Tests
 
-GitHub conserve uniquement le code et la configuration non secrète. Les fichiers d'état JSON, journaux, fichiers `.env` et secrets sont exclus du dépôt. Les données d'exécution doivent être sauvegardées séparément avant toute migration ou réinstallation.
+Les tests contrôlent la présence du point d’entrée, la commande de démarrage, la syntaxe JavaScript, l’usage du token via l’environnement et l’absence de dépendances runtime Electron/dotenv. Ils ne lancent pas le bot connecté à Discord et ne modifient pas les données d’exécution.
 
-## Configuration
-
-- `DISCORD_TOKEN` : obligatoire, à définir dans Replit Secrets.
-- `PORT` : facultatif, valeur par défaut `3000`.
-- Les autres paramètres facultatifs du bot peuvent être ajoutés dans Replit Secrets.
+Lancer les tests avec `npm test`.
