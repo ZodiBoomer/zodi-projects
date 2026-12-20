@@ -1721,11 +1721,15 @@ function blackjackMultiplayerAdvance(table) {
 
 async function createBlackjackMultiplayerTable(interaction, hostId) {
   if (!interaction.channel?.isTextBased?.()) return interaction.reply({ content: "❌ Crée la table dans un salon textuel du serveur.", ephemeral: true });
-  if (getTotalMemocoin(hostId) < BLACKJACK_MULTIPLAYER_BUY_IN) return interaction.reply({ content: `❌ Il faut ${BLACKJACK_MULTIPLAYER_BUY_IN} Memocoins pour rejoindre une table.`, ephemeral: true });
-  const table = { hostId, channelId: interaction.channelId, phase: "lobby", players: [], deck: createBlackjackDeck(), dealerHand: [], turnIndex: 0, currentPlayerId: null };
-  const view = buildBlackjackMultiplayerView(table, "Table créée : le créateur joue aussi. Minimum 2 joueurs.");
+  if (getTotalMemocoin(hostId) < BLACKJACK_MULTIPLAYER_BUY_IN || !spendMemocoinInventoryThenBank(hostId, BLACKJACK_MULTIPLAYER_BUY_IN)) return interaction.reply({ content: `❌ Il faut ${BLACKJACK_MULTIPLAYER_BUY_IN} Memocoins pour créer une table.`, ephemeral: true });
+  const table = { hostId, channelId: interaction.channelId, phase: "lobby", players: [{ userId: hostId, hand: [], status: "ready", payout: 0, result: "" }], deck: createBlackjackDeck(), dealerHand: [], turnIndex: 0, currentPlayerId: null };
+  const view = buildBlackjackMultiplayerView(table, "Table créée : tu es déjà inscrit. Minimum 2 joueurs pour lancer.");
   const message = await interaction.channel.send({ embeds: [view.embed], components: view.components }).catch(() => null);
-  if (!message) return interaction.reply({ content: "❌ Impossible de créer la table dans ce salon.", ephemeral: true });
+  if (!message) {
+    getBalance(hostId).inventory += BLACKJACK_MULTIPLAYER_BUY_IN;
+    saveData();
+    return interaction.reply({ content: "❌ Impossible de créer la table. Ton buy-in a été remboursé.", ephemeral: true });
+  }
   table.messageId = message.id;
   blackjackMultiplayerTables.set(message.id, table);
   return interaction.reply({ content: `🃏 Table multijoueur créée : ${message.url}\nPartage le message et attends au moins un autre joueur.`, ephemeral: true });
