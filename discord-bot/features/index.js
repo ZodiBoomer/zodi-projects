@@ -1253,8 +1253,8 @@ module.exports = function createFeatures(ctx) {
       ? "⏳ En attente d'un adversaire... Clique sur **Rejoindre** pour jouer contre <@" + session.hostId + ">."
       : session.status === "finished"
         ? (session.winner === "draw" ? "🤝 Égalité ! La grille est pleine." : `🏆 <@${symbols[session.winner]}> gagne la partie !`)
-        : (session.turn === "X" ? `❌ Au tour de <@${session.hostId}>` : (session.mode === "bot" ? "⭕ Zodi réfléchit..." : `⭕ Au tour de <@${session.guestId}>`));
-    const cellEmoji = { X: "❌", O: "⭕" };
+        : (session.turn === "X" ? `❌ Au tour de <@${session.hostId}>` : (session.mode === "bot" ? "🔵 Zodi réfléchit..." : `🔵 Au tour de <@${session.guestId}>`));
+    const cellEmoji = { X: "❌", O: "🔵" };
     const lines = session.board.map((row) => row.map((cell) => cellEmoji[cell] || "⬛").join("")).join("\n");
     const numbers = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣"];
     const embed = new EmbedBuilder()
@@ -1263,7 +1263,7 @@ module.exports = function createFeatures(ctx) {
       .setDescription((notice ? `${notice}\n\n` : "") + `${statusText}\n\n${lines}\n${numbers.join("")}`)
       .addFields(
         { name: "❌ Joueur", value: `<@${session.hostId}>`, inline: true },
-        { name: "⭕ Adversaire", value: session.mode === "bot" ? "🤖 Zodi" : (session.guestId ? `<@${session.guestId}>` : "En attente"), inline: true }
+        { name: "🔵 Adversaire", value: session.mode === "bot" ? "🤖 Zodi" : (session.guestId ? `<@${session.guestId}>` : "En attente"), inline: true }
       );
     const rows = [];
     if (session.status === "lobby") {
