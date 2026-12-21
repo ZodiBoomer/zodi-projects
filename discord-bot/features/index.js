@@ -414,7 +414,6 @@ module.exports = function createFeatures(ctx) {
   const navGames = () => new ButtonBuilder().setCustomId("feat_open_games").setLabel("🔙 Jeux").setStyle(ButtonStyle.Secondary);
   const navMain = () => new ButtonBuilder().setCustomId("feat_open_main").setLabel("🏠 Menu principal").setStyle(ButtonStyle.Secondary);
   const navAdmin = () => new ButtonBuilder().setCustomId("feat_open_admin").setLabel("🔙 Admin").setStyle(ButtonStyle.Secondary);
-  const refreshButton = (customId) => new ButtonBuilder().setCustomId(customId).setLabel("🔄 Actualiser").setStyle(ButtonStyle.Secondary);
 
   function buildHubView(userId) {
     rolloverWeekly();
@@ -484,7 +483,6 @@ module.exports = function createFeatures(ctx) {
       .setFooter({ text: "Reviens chaque jour : la série augmente la récompense (jusqu'à 900 Memocoins)." });
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_daily_claim").setLabel("🎁 Réclamer").setStyle(ButtonStyle.Success).setDisabled(claimed),
-      refreshButton("feat_open_daily"),
       navHub()
     );
     return { embed, components: [row] };
@@ -533,7 +531,6 @@ module.exports = function createFeatures(ctx) {
       .setFooter({ text: "Les parties jouées dans les jeux du bot font avancer les quêtes automatiquement." });
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_quests_claim").setLabel("🎁 Réclamer les récompenses").setStyle(ButtonStyle.Success).setDisabled(claimable === 0),
-      refreshButton("feat_open_quests"),
       navHub()
     );
     return { embed, components: [row] };
@@ -584,7 +581,6 @@ module.exports = function createFeatures(ctx) {
       embed.addFields({ name: group, value: lines.join("\n").slice(0, 1024), inline: false });
     }
     const row = new ActionRowBuilder().addComponents(
-      refreshButton("feat_open_achievements"),
       navHub()
     );
     return { embed, components: [row] };
@@ -654,7 +650,6 @@ module.exports = function createFeatures(ctx) {
       new ButtonBuilder().setCustomId("feat_open_lb_month").setLabel("📅 Mois").setStyle(safeTab === "month" ? ButtonStyle.Success : ButtonStyle.Secondary)
     );
     const row2 = new ActionRowBuilder().addComponents(
-      refreshButton(`feat_open_lb_${safeTab}`),
       navHub()
     );
     return { embed, components: [row1, row2] };
@@ -689,7 +684,6 @@ module.exports = function createFeatures(ctx) {
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_lottery_buy_1").setLabel("🎟️ 1 ticket (250)").setStyle(ButtonStyle.Success).setDisabled(buyingClosed),
       new ButtonBuilder().setCustomId("feat_lottery_buy_5").setLabel("🎟️ 5 tickets (1 250)").setStyle(ButtonStyle.Primary).setDisabled(buyingClosed),
-      refreshButton("feat_open_lottery"),
       navHub()
     );
     return { embed, components: [row] };
@@ -761,7 +755,6 @@ module.exports = function createFeatures(ctx) {
       );
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_open_pk_tournament").setLabel("🌎 Tournoi Pokémon").setStyle(ButtonStyle.Primary),
-      refreshButton("feat_open_tournament"),
       navHub()
     );
     return { embed, components: [row] };
@@ -787,7 +780,6 @@ module.exports = function createFeatures(ctx) {
       );
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("jeu_pokemon").setLabel("🌎 Pokémon").setStyle(ButtonStyle.Primary),
-      refreshButton("feat_open_pk_tournament"),
       navHub()
     );
     return { embed, components: [row] };
@@ -826,7 +818,6 @@ module.exports = function createFeatures(ctx) {
       );
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_raid_attack").setLabel("⚔️ Attaquer").setStyle(ButtonStyle.Danger).setDisabled(raid.defeated),
-      refreshButton("feat_open_raid"),
       navHub()
     );
     return { embed, components: [row] };
@@ -898,7 +889,6 @@ module.exports = function createFeatures(ctx) {
       );
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_event_claim").setLabel("🎁 Ouvrir le cadeau du jour").setStyle(ButtonStyle.Success).setDisabled(claimedToday),
-      refreshButton("feat_open_event"),
       navHub()
     );
     return { embed, components: [row] };
@@ -976,7 +966,6 @@ module.exports = function createFeatures(ctx) {
         { name: "⏳ Remise à zéro", value: `Dans ${L.formatShortDuration(L.getMsUntilNextParisMidnight(now))}`, inline: true }
       );
     const row = new ActionRowBuilder().addComponents(
-      refreshButton("feat_open_summary"),
       navHub()
     );
     return { embed, components: [row] };
@@ -1037,7 +1026,7 @@ module.exports = function createFeatures(ctx) {
     const embed = new EmbedBuilder()
       .setTitle("❓ Aide")
       .setColor(0x3498db)
-      .setDescription("Choisis une rubrique pour voir comment utiliser le bot.\n\n🤖 **Zodi** : le bot discute aussi avec toi (IA via OpenRouter, sinon modèle local).\n\nAstuce : les boutons **Rafraîchir** mettent à jour l'écran en cours.")
+      .setDescription("Choisis une rubrique pour voir comment utiliser le bot.\n\n🤖 **Zodi** : le bot discute aussi avec toi (IA via OpenRouter, sinon modèle local).")
       .addFields(
         { name: "🎮 Jeux", value: "Memocoin, magasin, Minecraft, Pokémon, Donjon, Zombie, hasard, jeux d'argent, horoscope et nouveaux jeux.", inline: false },
         { name: "🌟 Activités", value: "Récompense du jour, quêtes, succès, classements, loterie, tournois, raid, événements.", inline: false }
@@ -1112,7 +1101,6 @@ module.exports = function createFeatures(ctx) {
       );
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId("feat_admin_toggles").setLabel("🎛️ Jeux on/off").setStyle(ButtonStyle.Primary),
-      refreshButton("feat_admin_dashboard"),
       navAdmin()
     );
     return { embed, components: [row] };
