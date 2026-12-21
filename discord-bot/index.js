@@ -7429,6 +7429,15 @@ async function handleZodiComponentInteraction(interaction) {
 
   if (interaction.customId === "refresh_page") {
     const title = interaction.message?.embeds?.[0]?.title || "";
+    // Menu Jeux : Rafraichir reconstruit le menu Jeux et jamais l'ecran Statut,
+    // meme si le bouton Statut fait partie du message.
+    const visibleRefreshIds = (interaction.message?.components || [])
+      .flatMap(row => row.components || [])
+      .map(component => component.customId || component.custom_id || "");
+    if (title.trim().endsWith("Jeux") || (visibleRefreshIds.includes("jeu_back") && visibleRefreshIds.includes("status_info"))) {
+      const view = buildJeuxMenuView(userId);
+      return interaction.update({ embeds: [view.embed], components: view.components });
+    }
     const ids = getMessageCustomIds(interaction.message);
     const isGameScreen =
       ids.has("roulette_spin") ||
