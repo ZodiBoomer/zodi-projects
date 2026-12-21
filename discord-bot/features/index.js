@@ -27,7 +27,7 @@ const GAME_TOGGLES = [
   { key: "pokemon", label: "Pokémon", match: (id) => id === "jeu_pokemon" || id.startsWith("pk_") },
   { key: "donjon", label: "Donjon", match: (id) => id === "jeu_dongon" || id.startsWith("dg_") },
   { key: "zombie", label: "Apocalypse Zombie", match: (id) => id === "jeu_apocalipse_zombi" || id.startsWith("zb_") },
-  { key: "blackjack", label: "Blackjack", match: (id) => id === "jeu_blackjack" || id.startsWith("blackjack_") || id.startsWith("bjmp_") },
+  { key: "blackjack", label: "Blackjack", match: (id) => id === "feat_blackjack" || id.startsWith("feat_bj_") || id.startsWith("feat_modal_bj") },
   { key: "roulette", label: "Roulette", match: (id) => id === "jeu_roulette" || id.startsWith("roulette_") },
   { key: "slot", label: "Slotomania", match: (id) => id === "jeu_slotomania" || id.startsWith("slot_") },
   { key: "casino", label: "Casino", match: (id) => id === "jeu_casino" || id.startsWith("casino_") },
@@ -981,9 +981,9 @@ module.exports = function createFeatures(ctx) {
         "**🌎 Pokémon** : lance des combats, attaque, défend, utilise des potions et des Pokéballs pour capturer et gagner des Pokédollars.",
         "**🧨 Donjon** : 9 monstres + 1 boss, classes, compétences, pouvoirs, reliques et série de victoires.",
         "**🧟 Apocalypse Zombie** : explore, fouille, combats et améliore ta base.",
-        "**🎲 Hasard** : dés configurables et pile ou face. **💸 Jeux d'argent** : roulette, Blackjack (solo ou table multijoueur), Casino, Slotomania.",
+        "**🎲 Hasard** : dés configurables et pile ou face. **💸 Jeux d'argent** : roulette, Casino, Slotomania.",
         "**🔮 Horoscope** : prédiction et oracle du jour.",
-        "**Nouveaux jeux** : ⭕ Morpion et 🔴 Puissance 4 (contre Zodi ou en duel à deux joueurs), 🪢 Pendu, 🧠 Devinette Zodi, ⚔️ Raid de boss."
+        "**Nouveaux jeux** : ⭕ Morpion et 🔴 Puissance 4 (contre Zodi ou en duel à deux joueurs), 🃏 Blackjack (contre Zodi ou jusqu'à 5 joueurs), 🪢 Pendu, 🧠 Devinette Zodi, ⚔️ Raid de boss."
       ].join("\n\n")
     },
     activity: {
@@ -1463,6 +1463,323 @@ module.exports = function createFeatures(ctx) {
     return handleBoardStart(interaction, userId, gameKey, mode);
   }
 
+  // ---------- Blackjack ----------
+  const blackjackSessions = new Map(); // messageId -> session blackjack
+  const BJ_PLAYER_COLORS = ["🔴", "🔵", "🟢", "🟡", "🟣"];
+
+  function bjColor(index) {
+    return BJ_PLAYER_COLORS[Math.max(0, index) % BJ_PLAYER_COLORS.length];
+  }
+
+  function buildBlackjackMenuView() {
+    const embed = new EmbedBuilder()
+      .setTitle("🃏 Blackjack")
+      .setColor(0x27ae60)
+      .setDescription(
+        "Approche-toi de 21 sans dépasser et bats le croupier Zodi.\n\n" +
+        "**🤖 Contre Zodi** : victoire +300 Memocoins, blackjack naturel +500, égalité +50.\n" +
+        "**👥 Multijoueur** : jusqu'à 5 joueurs, chacun sa couleur (🔴 🔵 🟢 🟡 🟣). Chacun joue à son tour. Victoire +300, blackjack naturel +500, égalité +100.\n\n" +
+        "Le croupier reste sur 17. Le blackjack naturel, c'est 21 avec 2 cartes."
+      );
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("feat_bj_solo").setLabel("🤖 Contre Zodi").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId("feat_bj_multi").setLabel("👥 Multijoueur").setStyle(ButtonStyle.Primary),
+      navGames()
+    );
+    return { embed, components: [row] };
+  }
+
+  function createBjSession(mode, hostId, messageId) {
+    return {
+      game: "bj",
+      mode,
+      hostId,
+      messageId,
+      players: [{ userId: hostId, hand: [], status: mode === "solo" ? "playing" : "waiting", result: null, reward: 0 }],
+      dealerHand: [],
+      deck: [],
+      turnIndex: 0,
+      currentPlayerId: null,
+      status: mode === "solo" ? "playing" : "lobby",
+      createdAt: Date.now()
+    };
+  }
+
+  function bjResultLabel(result) {
+    if (result === "natural") return "Blackjack naturel";
+    if (result === "win") return "Gagné";
+    if (result === "push") return "Égalité";
+    if (result === "bust") return "Dépasse 21";
+    return "Perdu";
+  }
+
+  function bjPlayerStatusLabel(player) {
+    if (player.status === "playing") return "À jouer";
+    if (player.status === "stand") return "Reste";
+    if (player.status === "bust") return "Dépasse 21";
+    if (player.status === "natural") return "Blackjack naturel";
+    if (player.status === "done") return bjResultLabel(player.result);
+    return "Prêt";
+  }
+
+  function bjFinishedNotice(session) {
+    if (session.mode === "solo") {
+      const player = session.players[0];
+      const dealerTotal = L.bjHandTotal(session.dealerHand);
+      if (player.result === "natural") return `🎉 Blackjack naturel ! +${player.reward} Memocoins.`;
+      if (player.result === "win") return `🎉 Tu gagnes contre le croupier ! +${player.reward} Memocoins.`;
+      if (player.result === "push") return `🤝 Égalité avec le croupier (${L.bjHandTotal(player.hand)}). +${player.reward} Memocoins.`;
+      if (player.result === "bust") return "💥 Tu dépasses 21. Le croupier gagne.";
+      return `😅 Le croupier gagne ${dealerTotal} contre ${L.bjHandTotal(player.hand)}.`;
+    }
+    const winners = session.players.filter((p) => p.reward > 0);
+    if (!winners.length) return "🏁 Partie terminée : le croupier gagne contre tout le monde.";
+    return `🏁 Partie terminée ! ${winners.map((p) => `<@${p.userId}> +${p.reward}`).join(", ")} Memocoins.`;
+  }
+
+  function buildBjView(session, notice = "") {
+    const dealerHidden = session.status === "playing";
+    const dealerText = session.status === "lobby"
+      ? "La partie n'a pas encore commencé."
+      : `${L.bjFormatHand(session.dealerHand, dealerHidden)}\nTotal : ${dealerHidden ? `${L.bjHandTotal(session.dealerHand.slice(0, 1))} + ?` : L.bjHandTotal(session.dealerHand)}`;
+    const currentIndex = session.players.findIndex((p) => p.userId === session.currentPlayerId);
+    const statusText = session.status === "lobby"
+      ? "⏳ En attente de joueurs... Clique sur **Rejoindre** pour entrer. Le créateur lance avec **Lancer** (2 joueurs minimum)."
+      : session.status === "playing"
+        ? `${bjColor(currentIndex)} Au tour de <@${session.currentPlayerId}>`
+        : bjFinishedNotice(session);
+    const playerText = session.players.map((player, index) => {
+      const handText = player.hand.length ? `${L.bjFormatHand(player.hand)} (${L.bjHandTotal(player.hand)})` : "En attente";
+      const reward = session.status === "finished" && player.reward > 0 ? ` · +${player.reward} Memocoins` : "";
+      return `${bjColor(index)} <@${player.userId}> — ${handText} · ${bjPlayerStatusLabel(player)}${reward}`;
+    }).join("\n");
+    const embed = new EmbedBuilder()
+      .setTitle("🃏 Blackjack")
+      .setColor(session.status === "finished" ? 0xf39c12 : 0x27ae60)
+      .setDescription((notice ? `${notice}\n\n` : "") + statusText)
+      .addFields(
+        { name: "🎩 Croupier Zodi", value: dealerText, inline: false },
+        { name: "👥 Joueurs", value: playerText, inline: false },
+        { name: "📜 Règles", value: "Approche-toi de 21 sans dépasser. Le croupier reste sur 17. Blackjack naturel : 21 avec 2 cartes.", inline: false }
+      )
+      .setFooter({ text: session.mode === "solo" ? "Partie contre Zodi." : `Table de <@${session.hostId}> · ${session.players.length}/${L.BJ_MAX_PLAYERS} joueurs` })
+      .setTimestamp();
+    const rows = [];
+    if (session.status === "lobby") {
+      rows.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("feat_bj_join").setLabel("🙋 Rejoindre").setStyle(ButtonStyle.Success).setDisabled(session.players.length >= L.BJ_MAX_PLAYERS),
+        new ButtonBuilder().setCustomId("feat_bj_start").setLabel("▶️ Lancer").setStyle(ButtonStyle.Primary).setDisabled(session.players.length < 2),
+        navGames()
+      ));
+    } else if (session.status === "playing") {
+      rows.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("feat_bj_hit").setLabel("🂠 Tirer").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId("feat_bj_stand").setLabel("✋ Rester").setStyle(ButtonStyle.Primary),
+        navGames()
+      ));
+    } else {
+      rows.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("feat_bj_again").setLabel("🔄 Rejouer").setStyle(ButtonStyle.Success),
+        navGames()
+      ));
+    }
+    return { embed, components: rows };
+  }
+
+  function finishBjRound(session) {
+    const played = L.bjDealerPlay(session.dealerHand, session.deck);
+    session.dealerHand = played.dealerHand;
+    session.deck = played.deck;
+    session.currentPlayerId = null;
+    session.status = "finished";
+    for (const player of session.players) {
+      const outcome = L.bjOutcome(player.hand, session.dealerHand);
+      player.result = outcome;
+      player.reward = L.bjReward(outcome, session.mode);
+      player.status = "done";
+      if (player.reward > 0) grantMemocoins(player.userId, player.reward);
+      trackAction(player.userId, ["game", "bj"]);
+    }
+    ctx.saveData();
+    return session;
+  }
+
+  function advanceBjTurn(session) {
+    if (session.status !== "playing") return;
+    if (L.bjIsNatural(session.dealerHand)) {
+      finishBjRound(session);
+      return;
+    }
+    while (session.turnIndex < session.players.length) {
+      const player = session.players[session.turnIndex];
+      if (player.status === "playing") {
+        session.currentPlayerId = player.userId;
+        return;
+      }
+      session.turnIndex += 1;
+    }
+    finishBjRound(session);
+  }
+
+  function dealBjRound(session) {
+    session.deck = L.bjCreateDeck();
+    session.dealerHand = [L.bjDraw(session.deck), L.bjDraw(session.deck)].filter(Boolean);
+    for (const player of session.players) {
+      player.hand = [L.bjDraw(session.deck), L.bjDraw(session.deck)].filter(Boolean);
+      player.result = null;
+      player.reward = 0;
+      player.status = L.bjIsNatural(player.hand) ? "natural" : "playing";
+    }
+    session.status = "playing";
+    session.turnIndex = 0;
+    session.currentPlayerId = null;
+    advanceBjTurn(session);
+  }
+
+  function getBjSession(messageId) {
+    return messageId ? blackjackSessions.get(messageId) || null : null;
+  }
+
+  async function handleBjStart(interaction, userId, mode) {
+    const messageId = interaction.message?.id || null;
+    if (!messageId) {
+      await notify(interaction, "❌ Impossible de lancer la partie sur ce message.");
+      return null;
+    }
+    const session = createBjSession(mode, userId, messageId);
+    blackjackSessions.set(messageId, session);
+    if (mode === "solo") {
+      dealBjRound(session);
+      return show(interaction, buildBjView(session));
+    }
+    return show(interaction, buildBjView(session, "Table créée : tu es déjà inscrit. Clique sur **Rejoindre** pour entrer (5 joueurs maximum)."));
+  }
+
+  async function handleBjJoin(interaction, userId) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session || session.mode !== "multi") {
+      await notify(interaction, "⌛ Cette table est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    if (session.status !== "lobby") {
+      await notify(interaction, "⏳ La partie a déjà commencé.");
+      return show(interaction, buildBjView(session));
+    }
+    if (session.players.some((p) => p.userId === userId)) {
+      await notify(interaction, "Tu es déjà à cette table.");
+      return null;
+    }
+    if (session.players.length >= L.BJ_MAX_PLAYERS) {
+      await notify(interaction, `❌ La table est complète (${L.BJ_MAX_PLAYERS} joueurs maximum).`);
+      return null;
+    }
+    session.players.push({ userId, hand: [], status: "waiting", result: null, reward: 0 });
+    return show(interaction, buildBjView(session, `🙋 <@${userId}> rejoint la table (${session.players.length}/${L.BJ_MAX_PLAYERS}).`));
+  }
+
+  async function handleBjLaunch(interaction, userId) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session || session.mode !== "multi") {
+      await notify(interaction, "⌛ Cette table est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    if (userId !== session.hostId) {
+      await notify(interaction, "❌ Seul le créateur de la table peut lancer la partie.");
+      return null;
+    }
+    if (session.status !== "lobby") {
+      await notify(interaction, "⏳ La partie a déjà commencé.");
+      return null;
+    }
+    if (session.players.length < 2) {
+      await notify(interaction, "❌ Il faut au moins 2 joueurs pour lancer la partie.");
+      return null;
+    }
+    dealBjRound(session);
+    return show(interaction, buildBjView(session, "🎲 La partie commence ! Chacun joue à son tour."));
+  }
+
+  async function handleBjAction(interaction, userId, action) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    const player = session.players.find((p) => p.userId === userId);
+    if (!player) {
+      await notify(interaction, "❌ Cette partie ne te concerne pas.");
+      return null;
+    }
+    if (session.status === "finished") {
+      return show(interaction, buildBjView(session, "Cette partie est terminée. Clique sur **Rejouer** !"));
+    }
+    if (session.status !== "playing") {
+      await notify(interaction, "⏳ La partie n'a pas encore commencé.");
+      return null;
+    }
+    if (session.mode === "multi" && session.currentPlayerId !== userId) {
+      await notify(interaction, "⏳ Ce n'est pas ton tour.");
+      return null;
+    }
+    if (player.status !== "playing") {
+      await notify(interaction, "Ta main est déjà terminée.");
+      return null;
+    }
+    let notice = "";
+    if (action === "hit") {
+      const card = L.bjDraw(session.deck);
+      if (card) player.hand.push(card);
+      const total = L.bjHandTotal(player.hand);
+      if (total > 21) {
+        player.status = "bust";
+        notice = `💥 <@${userId}> tire ${L.bjCardLabel(card)} et dépasse 21 avec ${total}.`;
+      } else if (total === 21) {
+        player.status = "stand";
+        notice = `🎯 <@${userId}> tire ${L.bjCardLabel(card)} et atteint 21.`;
+      } else {
+        notice = `🂠 <@${userId}> tire ${L.bjCardLabel(card)} (${total}).`;
+      }
+    } else {
+      player.status = "stand";
+      notice = `✋ <@${userId}> reste avec ${L.bjHandTotal(player.hand)}.`;
+    }
+    if (player.status !== "playing") session.turnIndex += 1;
+    advanceBjTurn(session);
+    return show(interaction, buildBjView(session, notice));
+  }
+
+  async function handleBjAgain(interaction, userId) {
+    const messageId = interaction.message?.id || null;
+    const session = getBjSession(messageId);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    if (session.hostId !== userId) {
+      await notify(interaction, "❌ Seul le créateur de la partie peut relancer.");
+      return null;
+    }
+    if (session.mode === "solo") {
+      const fresh = createBjSession("solo", userId, messageId);
+      blackjackSessions.set(messageId, fresh);
+      dealBjRound(fresh);
+      return show(interaction, buildBjView(fresh));
+    }
+    for (const player of session.players) {
+      player.hand = [];
+      player.status = "waiting";
+      player.result = null;
+      player.reward = 0;
+    }
+    session.dealerHand = [];
+    session.deck = [];
+    session.turnIndex = 0;
+    session.currentPlayerId = null;
+    session.status = "lobby";
+    session.createdAt = Date.now();
+    return show(interaction, buildBjView(session, "🔄 Nouvelle manche : les joueurs inscrits restent à table. Clique sur **Lancer**."));
+  }
+
   // ---------- Pendu ----------
   function buildHangmanView(game, notice = "") {
     const guessed = new Set(game.guessed || []);
@@ -1693,7 +2010,6 @@ module.exports = function createFeatures(ctx) {
     if (customId === "dice_roll") return ["game", "dice"];
     if (customId === "coin_roll") return ["game", "coin"];
     if (customId === "roulette_spin" || customId === "slot_play" || customId === "casino_play") return ["game"];
-    if (customId.startsWith("blackjack_bet_")) return ["game"];
     if (/^mc_(explore|mine_|chop_wood|harvest_crops|plant_|cave_continue|find_structure|nether_barter|smelt_|craft_)/.test(customId)) return ["mc"];
     if (customId === "dg_start") return ["game", "donjon"];
     if (customId === "pk_start") return ["pokemon"];
@@ -1731,7 +2047,8 @@ module.exports = function createFeatures(ctx) {
     const ownerId = messageId && ctx.ownerMap ? ctx.ownerMap.get(messageId) : null;
     const duelOpen = /^feat_(ttt|p4)_(join|again)$/.test(customId);
     const boardMove = /^feat_(ttt_cell_|p4_col_)/.test(customId);
-    if (ownerId && ownerId !== userId && !duelOpen && !boardMove) {
+    const bjOpen = /^feat_bj_(join|start|hit|stand|again)$/.test(customId);
+    if (ownerId && ownerId !== userId && !duelOpen && !boardMove && !bjOpen) {
       await notify(interaction, "❌ Seul l'utilisateur de la commande peut utiliser ces boutons.");
       return;
     }
@@ -1812,6 +2129,16 @@ module.exports = function createFeatures(ctx) {
     if (customId === "feat_p4_join") return handleBoardJoin(interaction, userId, "p4");
     if (customId === "feat_p4_again") return handleBoardAgain(interaction, userId, "p4");
     if (customId.startsWith("feat_p4_col_")) return handleBoardMove(interaction, userId, "p4", customId.slice("feat_p4_col_".length));
+
+    // Blackjack
+    if (customId === "feat_blackjack") return show(interaction, buildBlackjackMenuView());
+    if (customId === "feat_bj_solo") return handleBjStart(interaction, userId, "solo");
+    if (customId === "feat_bj_multi") return handleBjStart(interaction, userId, "multi");
+    if (customId === "feat_bj_join") return handleBjJoin(interaction, userId);
+    if (customId === "feat_bj_start") return handleBjLaunch(interaction, userId);
+    if (customId === "feat_bj_hit") return handleBjAction(interaction, userId, "hit");
+    if (customId === "feat_bj_stand") return handleBjAction(interaction, userId, "stand");
+    if (customId === "feat_bj_again") return handleBjAgain(interaction, userId);
 
     // Pendu
     if (customId === "feat_hangman") {
@@ -1949,6 +2276,7 @@ module.exports = function createFeatures(ctx) {
       detectTrackedKeys,
       sessions,
       hangmanGames,
+      blackjackSessions,
       buildBoardView
     }
   };
