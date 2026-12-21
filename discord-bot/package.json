@@ -7,7 +7,7 @@
     "start": "node index.js",
     "start:bot": "node index.js",
     "stop": "node tools/stop.js",
-    "test": "node --check index.js"
+    "test": "node --check index.js && node --check features/logic.js && node --check features/index.js"
   },
   "keywords": [],
   "author": "",

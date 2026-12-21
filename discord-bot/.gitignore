@@ -13,6 +13,9 @@ bot_profile.json
 ui_binding.json
 ui_instance.json
 .zodibot.lock
+features_data.json
+navigation_history.json
+backups/
 *.log
 
 # OS / editor files
