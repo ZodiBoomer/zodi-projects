@@ -447,7 +447,6 @@ module.exports = function createFeatures(ctx) {
       new ButtonBuilder().setCustomId("feat_open_achievements").setLabel("🏅 Succès").setStyle(ButtonStyle.Primary)
     );
     const row2 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("feat_open_lb").setLabel("🏆 Classements").setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId("feat_open_lottery").setLabel("🎟️ Loterie").setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId("feat_open_raid").setLabel("⚔️ Raid de boss").setStyle(ButtonStyle.Danger)
     );
@@ -457,8 +456,6 @@ module.exports = function createFeatures(ctx) {
       new ButtonBuilder().setCustomId("feat_open_summary").setLabel("📰 Résumé du jour").setStyle(ButtonStyle.Secondary)
     );
     const row4 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("feat_open_help").setLabel("❓ Aide").setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId("feat_open_games").setLabel("🎮 Jeux").setStyle(ButtonStyle.Success),
       navMain()
     );
     return { embed, components: [row1, row2, row3, row4] };
