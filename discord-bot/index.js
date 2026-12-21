@@ -813,6 +813,165 @@ const BLACKJACK_MAX_HANDS = 10;
 const BLACKJACK_BET_OPTIONS = [1, 5, 10, 25, 50, 100];
 const BLACKJACK_SUITS = ["♠", "♥", "♦", "♣"];
 const BLACKJACK_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+
+const blackjackMultiplayerTables = new Map();
+const BLACKJACK_MULTIPLAYER_MAX_PLAYERS = 5;
+const BLACKJACK_MULTIPLAYER_BUY_IN = 1000;
+
+function buildBlackjackMultiplayerView(table, notice = "") {
+  const phaseLabel = table.phase === "lobby" ? "Salle d'attente" : table.phase === "playing" ? "Partie en cours" : "Partie terminée";
+  const playersText = table.players.map((player, index) => {
+    const hand = player.hand?.length ? formatBlackjackHand(player.hand) : "En attente";
+    const total = player.hand?.length ? getBlackjackHandTotal(player.hand) : "—";
+    const status = player.status === "playing" ? "À jouer" : player.status === "stand" ? "Reste" : player.status === "bust" ? "Bust" : player.status === "natural" ? "Blackjack naturel" : player.status === "done" ? "Terminé" : "Prêt";
+    const result = table.phase === "done" ? " · " + player.result + " : " + player.payout + "$" : "";
+    return (index + 1) + ". <@" + player.userId + "> — " + hand + " (" + total + ") · " + status + result;
+  }).join("\n") || "Aucun joueur pour le moment.";
+  const dealerText = table.phase === "lobby" ? "La partie n'a pas encore commencé." :
+    table.phase === "playing" ? formatBlackjackHand(table.dealerHand, true) + "\nVisible : " + getBlackjackVisibleDealerTotal(table.dealerHand) + " + ?" :
+    formatBlackjackHand(table.dealerHand) + "\nTotal : " + getBlackjackHandTotal(table.dealerHand);
+  const embed = new EmbedBuilder()
+    .setTitle("🃏 Blackjack multijoueur")
+    .setColor(table.phase === "done" ? 0x2ecc71 : 0x2980b9)
+    .setDescription("**" + phaseLabel + "** · " + table.players.length + "/" + BLACKJACK_MULTIPLAYER_MAX_PLAYERS + " joueurs\nMise fixe : " + BLACKJACK_MULTIPLAYER_BUY_IN + " Memocoins par joueur.\n" + notice)
+    .addFields(
+      { name: "👥 Joueurs", value: playersText.slice(0, 1024), inline: false },
+      { name: "🎩 Croupier", value: dealerText, inline: false },
+      { name: "📜 Règles", value: "Chaque joueur joue à son tour avec Tirer ou Rester. Le croupier reste sur 17. Victoire : x2, blackjack naturel : x2,5, égalité : mise rendue.", inline: false }
+    )
+    .setFooter({ text: "Créateur : <@" + table.hostId + "> · " + (notice || "Rejoins la table puis le créateur lance la partie.") })
+    .setTimestamp();
+  const rows = [];
+  if (table.phase === "lobby") {
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("bjmp_join").setLabel("🙋 Rejoindre (1000$)").setStyle(ButtonStyle.Success).setDisabled(table.players.length >= BLACKJACK_MULTIPLAYER_MAX_PLAYERS),
+      new ButtonBuilder().setCustomId("bjmp_start").setLabel("▶️ Lancer").setStyle(ButtonStyle.Primary).setDisabled(table.players.length < 2)
+    ));
+  } else if (table.phase === "playing" && table.currentPlayerId) {
+    const current = table.players.find(p => p.userId === table.currentPlayerId);
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("bjmp_hit").setLabel("🂠 Tirer").setStyle(ButtonStyle.Success).setDisabled(!current || current.status !== "playing"),
+      new ButtonBuilder().setCustomId("bjmp_stand").setLabel("✋ Rester").setStyle(ButtonStyle.Primary).setDisabled(!current || current.status !== "playing")
+    ));
+  }
+  if (table.phase !== "done") rows.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("bjmp_refresh").setLabel("🔄 Actualiser").setStyle(ButtonStyle.Secondary)
+  ));
+  return { embed, components: rows };
+}
+
+function blackjackMultiplayerAdvance(table) {
+  while (table.turnIndex < table.players.length) {
+    const player = table.players[table.turnIndex];
+    if (player.status === "playing") {
+      table.currentPlayerId = player.userId;
+      return false;
+    }
+    table.turnIndex += 1;
+  }
+  table.currentPlayerId = null;
+  let dealerTotal = getBlackjackHandTotal(table.dealerHand);
+  while (dealerTotal < 17) {
+    const card = drawBlackjackCard(table);
+    if (card) table.dealerHand.push(card);
+    dealerTotal = getBlackjackHandTotal(table.dealerHand);
+  }
+  for (const player of table.players) {
+    const total = getBlackjackHandTotal(player.hand);
+    let payout = 0;
+    let result = "perdu";
+    if (player.status !== "bust" && isBlackjackNatural(player.hand) && isBlackjackNatural(table.dealerHand)) {
+      payout = BLACKJACK_MULTIPLAYER_BUY_IN;
+      result = "égalité (blackjack)";
+    } else if (player.status !== "bust" && isBlackjackNatural(player.hand)) {
+      payout = Math.round(BLACKJACK_MULTIPLAYER_BUY_IN * 2.5);
+      result = "blackjack naturel";
+    } else if (player.status !== "bust" && (dealerTotal > 21 || total > dealerTotal)) {
+      payout = BLACKJACK_MULTIPLAYER_BUY_IN * 2;
+      result = "gagné";
+    } else if (player.status !== "bust" && total === dealerTotal) {
+      payout = BLACKJACK_MULTIPLAYER_BUY_IN;
+      result = "égalité";
+    }
+    if (payout > 0) getBalance(player.userId).inventory += payout;
+    player.payout = payout;
+    player.result = result;
+    player.status = "done";
+  }
+  table.phase = "done";
+  saveData();
+  return true;
+}
+
+async function createBlackjackMultiplayerTable(interaction, hostId) {
+  if (!interaction.channel?.isTextBased?.()) return interaction.reply({ content: "❌ Crée la table dans un salon textuel du serveur.", ephemeral: true });
+  if (getTotalMemocoin(hostId) < BLACKJACK_MULTIPLAYER_BUY_IN || !spendMemocoinInventoryThenBank(hostId, BLACKJACK_MULTIPLAYER_BUY_IN)) return interaction.reply({ content: "❌ Il faut " + BLACKJACK_MULTIPLAYER_BUY_IN + " Memocoins pour créer une table.", ephemeral: true });
+  const table = { hostId, channelId: interaction.channelId, phase: "lobby", players: [{ userId: hostId, hand: [], status: "ready", payout: 0, result: "" }], deck: createBlackjackDeck(), dealerHand: [], turnIndex: 0, currentPlayerId: null };
+  const view = buildBlackjackMultiplayerView(table, "Table créée : tu es déjà inscrit. Minimum 2 joueurs pour lancer.");
+  const message = await interaction.channel.send({ embeds: [view.embed], components: view.components }).catch(() => null);
+  if (!message) {
+    getBalance(hostId).inventory += BLACKJACK_MULTIPLAYER_BUY_IN;
+    saveData();
+    return interaction.reply({ content: "❌ Impossible de créer la table. Ton buy-in a été remboursé.", ephemeral: true });
+  }
+  table.messageId = message.id;
+  blackjackMultiplayerTables.set(message.id, table);
+  return interaction.reply({ content: "🃏 Table multijoueur créée : " + message.url + "\nPartage le message et attends au moins un autre joueur.", ephemeral: true });
+}
+
+async function handleBlackjackMultiplayerInteraction(interaction) {
+  const table = blackjackMultiplayerTables.get(interaction.message.id);
+  if (!table) return interaction.reply({ content: "❌ Cette table n'est plus active. Crée-en une nouvelle.", ephemeral: true });
+  const userId = interaction.user.id;
+  if (interaction.customId === "bjmp_refresh") {
+    const view = buildBlackjackMultiplayerView(table);
+    return interaction.update({ embeds: [view.embed], components: view.components });
+  }
+  if (interaction.customId === "bjmp_join") {
+    if (table.phase !== "lobby") return interaction.reply({ content: "❌ La partie a déjà commencé.", ephemeral: true });
+    if (table.players.some(p => p.userId === userId)) return interaction.reply({ content: "Tu es déjà à cette table.", ephemeral: true });
+    if (table.players.length >= BLACKJACK_MULTIPLAYER_MAX_PLAYERS) return interaction.reply({ content: "❌ La table est complète.", ephemeral: true });
+    if (isInPrison(userId)) return interaction.reply({ content: "❌ Tu ne peux pas jouer depuis la prison.", ephemeral: true });
+    if (getTotalMemocoin(userId) < BLACKJACK_MULTIPLAYER_BUY_IN || !spendMemocoinInventoryThenBank(userId, BLACKJACK_MULTIPLAYER_BUY_IN)) return interaction.reply({ content: "❌ Il faut " + BLACKJACK_MULTIPLAYER_BUY_IN + " Memocoins pour rejoindre.", ephemeral: true });
+    table.players.push({ userId, hand: [], status: "ready", payout: 0, result: "" });
+    saveData();
+    const view = buildBlackjackMultiplayerView(table, "<@" + userId + "> rejoint la table !");
+    return interaction.update({ embeds: [view.embed], components: view.components });
+  }
+  if (interaction.customId === "bjmp_start") {
+    if (userId !== table.hostId) return interaction.reply({ content: "Seul le créateur peut lancer la partie.", ephemeral: true });
+    if (table.phase !== "lobby" || table.players.length < 2) return interaction.reply({ content: "Il faut au moins deux joueurs pour commencer.", ephemeral: true });
+    table.phase = "playing";
+    table.deck = createBlackjackDeck();
+    table.dealerHand = [drawBlackjackCard(table), drawBlackjackCard(table)].filter(Boolean);
+    for (const player of table.players) {
+      player.hand = [drawBlackjackCard(table), drawBlackjackCard(table)].filter(Boolean);
+      player.status = isBlackjackNatural(player.hand) ? "natural" : "playing";
+    }
+    table.turnIndex = 0;
+    blackjackMultiplayerAdvance(table);
+    const view = buildBlackjackMultiplayerView(table, "La partie commence ! Chaque joueur joue à son tour.");
+    return interaction.update({ embeds: [view.embed], components: view.components });
+  }
+  if (interaction.customId === "bjmp_hit" || interaction.customId === "bjmp_stand") {
+    if (table.phase !== "playing" || table.currentPlayerId !== userId) return interaction.reply({ content: "⏳ Ce n'est pas ton tour de jouer.", ephemeral: true });
+    const player = table.players.find(p => p.userId === userId);
+    if (!player || player.status !== "playing") return interaction.reply({ content: "Ta main est déjà terminée.", ephemeral: true });
+    if (interaction.customId === "bjmp_hit") {
+      const card = drawBlackjackCard(table);
+      if (card) player.hand.push(card);
+      const total = getBlackjackHandTotal(player.hand);
+      if (total > 21) player.status = "bust";
+      else if (total === 21) player.status = "stand";
+    } else player.status = "stand";
+    table.turnIndex += 1;
+    const finished = blackjackMultiplayerAdvance(table);
+    const notice = finished ? "🏁 Partie terminée ! Les gains sont versés aux joueurs." : "Action enregistrée pour <@" + userId + ">. Au tour de <@" + table.currentPlayerId + ">.";
+    const view = buildBlackjackMultiplayerView(table, notice);
+    return interaction.update({ embeds: [view.embed], components: view.components });
+  }
+}
+
 // admin temporary selection for cybersecurity UI: adminUserId -> targetUserId
 const cyberSelectionMap = new Map();
 // warning alert processing state by guild: guildId -> { action, adminId, startedAt }
@@ -4190,11 +4349,15 @@ function buildMainMenuView() {
     new ButtonBuilder().setCustomId("menu_jeux").setLabel("\u{1F3AE} Jeux").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("admin_entry").setLabel("\u{1F512} Admin").setStyle(ButtonStyle.Danger)
   );
+  const rowFeatures = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("feat_open_hub").setLabel("🌟 Activités").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("feat_open_help").setLabel("❓ Aide").setStyle(ButtonStyle.Secondary)
+  );
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("delete_embed").setLabel("\u{1F5D1}\u{FE0F} Supprimer").setStyle(ButtonStyle.Danger),
     buildRefreshButton()
   );
-  return { embed, components: [row, row2] };
+  return { embed, components: [row, rowFeatures, row2] };
 }
 
 function buildZodiChatView() {
@@ -4761,6 +4924,7 @@ function isModalTriggerCustomId(customId) {
   if (customId.startsWith("zb_shop_buy_")) return true;
   if (customId.startsWith("mm_shop_buy_")) return true;
   if (customId.startsWith("memocoin_") && customId !== "memocoin_select_user") return true;
+  if (customId.startsWith("feat_modal_")) return true;
   return false;
 }
 
@@ -4937,12 +5101,14 @@ function buildAdminMenuView() {
     new ButtonBuilder().setCustomId("admin_bot_powers").setLabel("\u26A1 Pouvoirs du bot").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("admin_prison").setLabel("⛓️ STOP prison").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId("admin_debt").setLabel("💳 Dette").setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId("admin_cybersecurity").setLabel("🛡️ Cybersécurité").setStyle(ButtonStyle.Primary)
+    new ButtonBuilder().setCustomId("admin_cybersecurity").setLabel("🛡️ Cybersécurité").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("feat_admin_toggles").setLabel("🎛️ Jeux on/off").setStyle(ButtonStyle.Secondary)
   );
   const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("admin_stop_bot").setLabel("\u23F9 Arr\u00eater le bot").setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId("admin_restart_bot").setLabel("\u{1F504} Redémarrer le bot").setStyle(ButtonStyle.Primary),
-    ...buildAdminMaintenanceButtons()
+    ...buildAdminMaintenanceButtons(),
+    new ButtonBuilder().setCustomId("feat_admin_dashboard").setLabel("📊 Tableau de bord").setStyle(ButtonStyle.Primary)
   );
   const row4 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("back_main").setLabel("\u{1F519} Retour").setStyle(ButtonStyle.Secondary),
@@ -5881,6 +6047,7 @@ function buildBlackjackView(userId, footerText = null) {
       .setLabel(`Entrer (${BLACKJACK_BUY_IN_MEMOCOIN}$)`)
       .setStyle(ButtonStyle.Success)
       .setDisabled(!canStartSession),
+    new ButtonBuilder().setCustomId("blackjack_multiplayer_create").setLabel("👥 Table multijoueur").setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId("menu_jeux_argent").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
     buildRefreshButton()
   );
@@ -6094,7 +6261,8 @@ function buildShopHubView() {
     new ButtonBuilder().setCustomId("shop_cat_pokemon").setLabel("🌎 Pokémon").setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId("shop_cat_donjon").setLabel("🧨 Donjon").setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId("shop_cat_zombie").setLabel("🧟 Zombie").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("shop_traveling_merchant").setLabel("🧳 Marchand ambulant").setStyle(ButtonStyle.Secondary).setDisabled(!merchantOpen)
+    new ButtonBuilder().setCustomId("shop_traveling_merchant").setLabel("🧳 Marchand ambulant").setStyle(ButtonStyle.Secondary).setDisabled(!merchantOpen),
+    new ButtonBuilder().setCustomId("feat_modal_shop_search").setLabel("🔎 Rechercher").setStyle(ButtonStyle.Secondary)
   );
   const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("menu_jeux").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary),
@@ -7086,6 +7254,87 @@ zodiClient.on("messageCreate", async msg => {
 });
 
 // ==========================
+// NOUVEAUTES (module features)
+// ==========================
+function buildJeuxMenuView(userId) {
+  if (isInPrison(userId)) {
+    const blocked = buildPrisonBlockedView(userId);
+    return { embed: blocked.embed, components: blocked.components };
+  }
+  if (hasPoliceLock(userId)) {
+    const blocked = buildPoliceBlockedView(userId);
+    return { embed: blocked.embed, components: blocked.components };
+  }
+  const embed = new EmbedBuilder()
+    .setTitle("\u{1F3AE} Jeux")
+    .setDescription("Choisis un jeu.")
+    .setColor(0x3498db);
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("jeu_memocoin").setLabel("\u{1FA99} Memocoin").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("jeu_shop").setLabel("\u{1F6D2} Magasin").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("status_info").setLabel("\u{1F4CA} Statut").setStyle(ButtonStyle.Success)
+  );
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("jeu_minecraft").setLabel("\ud83c\udf0f Minecraft").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("jeu_pokemon").setLabel("\ud83c\udf0e Pokemon").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("jeu_dongon").setLabel("\ud83e\udde8 Donjon").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("jeu_calcule").setLabel("\u{1F9EE} Calcul").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("menu_hasard").setLabel("🎲 Hasard").setStyle(ButtonStyle.Success)
+  );
+  const row3 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("menu_jeux_argent").setLabel("\u{1F4B8} Jeux d'argent").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId("jeu_apocalipse_zombi").setLabel("\ud83e\udddf\u200d\u2642\ufe0f Apocalypse Zombie").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId("jeu_horoscope").setLabel("🔮 Horoscope").setStyle(ButtonStyle.Secondary)
+  );
+  const rowNouveautes = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("feat_ttt").setLabel("⭕ Morpion").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("feat_p4").setLabel("🔴 Puissance 4").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("feat_hangman").setLabel("🪢 Pendu").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("feat_quiz").setLabel("🧠 Devinette Zodi").setStyle(ButtonStyle.Secondary)
+  );
+  const row4 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("jeu_back").setLabel("\u{1F519} Retour").setStyle(ButtonStyle.Secondary),
+    buildRefreshButton()
+  );
+  return { embed, components: [row1, row2, row3, rowNouveautes, row4] };
+}
+
+async function sendZodiAnnouncement(text) {
+  try {
+    if (!zodiClient || !zodiClient.isReady?.()) return false;
+    let channel = null;
+    if (uiBinding && uiBinding.channelId) channel = await zodiClient.channels.fetch(uiBinding.channelId).catch(() => null);
+    if (!channel || !channel.isTextBased?.()) {
+      const announceId = process.env.ZODI_ANNOUNCE_CHANNEL_ID;
+      if (announceId) channel = await zodiClient.channels.fetch(announceId).catch(() => null);
+    }
+    if ((!channel || !channel.isTextBased?.()) && zodiClient.guilds?.cache) {
+      for (const guild of zodiClient.guilds.cache.values()) {
+        const found = guild.channels?.cache?.find?.((c) => c && c.isTextBased?.() && typeof c.send === "function");
+        if (found) { channel = found; break; }
+      }
+    }
+    if (!channel || !channel.isTextBased?.() || typeof channel.send !== "function") return false;
+    await channel.send(text);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const zodiFeatures = require("./features")({
+  getBalance, getTotalMemocoin, addMemocoin, spendMemocoinInventoryThenBank, getMinecraft, getPokemon, getDonjon, getZombie,
+  getUserIds: () => Array.from(memocoinData.keys()),
+  saveData,
+  isAdminUser, ADMIN_ONLY_USER_ID,
+  buildMainMenuView, buildAdminMenuView, buildJeuxMenuView, buildShopHubView,
+  ownerMap: zodiOwnerMap,
+  sendAnnouncement: sendZodiAnnouncement,
+  getDataFilePath: () => path.resolve(DATA_FILE),
+  zodiClient
+});
+
+// ==========================
 // INTERACTIONS
 // ==========================
 async function handleZodiComponentInteraction(interaction) {
@@ -7159,6 +7408,10 @@ async function handleZodiComponentInteraction(interaction) {
   try { updateFalseOfflineFlag(userId, interaction.member?.presence?.status || "offline"); } catch (e) {}
   if (maintenanceModeEnabled && !isAdminUser(userId)) {
     try { return interaction.reply({ content: "🛠️ Le bot est en maintenance. Seul l'administrateur peut l'utiliser.", ephemeral: true }); } catch (e) { return; }
+  }
+  {
+    const handledByFeatures = await zodiFeatures.handleComponent(interaction);
+    if (handledByFeatures) return;
   }
   if (interaction.type === InteractionType.MessageComponent) {
     const messageId = interaction.message?.id;
@@ -8248,42 +8501,8 @@ async function handleZodiComponentInteraction(interaction) {
   // MENU JEUX
   // --------------------------
   if (interaction.customId === "menu_jeux") {
-    if (isInPrison(userId)) {
-      const blocked = buildPrisonBlockedView(userId);
-      return interaction.update({ embeds: [blocked.embed], components: blocked.components });
-    }
-    if (hasPoliceLock(userId)) {
-      const blocked = buildPoliceBlockedView(userId);
-      return interaction.update({ embeds: [blocked.embed], components: blocked.components });
-    }
-    const embed = new EmbedBuilder()
-      .setTitle("\u{1F3AE} Jeux")
-      .setDescription("Choisis un jeu.")
-      .setColor(0x3498db);
-
-    const row1 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("jeu_memocoin").setLabel("\u{1FA99} Memocoin").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("jeu_shop").setLabel("\u{1F6D2} Magasin").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("status_info").setLabel("\u{1F4CA} Statut").setStyle(ButtonStyle.Success)
-    );
-    const row2 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("jeu_minecraft").setLabel("\ud83c\udf0f Minecraft").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("jeu_pokemon").setLabel("\ud83c\udf0e Pokemon").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("jeu_dongon").setLabel("\ud83e\udde8 Donjon").setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId("jeu_calcule").setLabel("\u{1F9EE} Calcul").setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId("menu_hasard").setLabel("🎲 Hasard").setStyle(ButtonStyle.Success)
-    );
-    const row3 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("menu_jeux_argent").setLabel("\u{1F4B8} Jeux d'argent").setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId("jeu_apocalipse_zombi").setLabel("\ud83e\udddf\u200d\u2642\ufe0f Apocalypse Zombie").setStyle(ButtonStyle.Danger),
-      new ButtonBuilder().setCustomId("jeu_horoscope").setLabel("🔮 Horoscope").setStyle(ButtonStyle.Secondary),
-    );
-    const row4 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("jeu_back").setLabel("\u{1F519} Retour").setStyle(ButtonStyle.Secondary),
-      buildRefreshButton()
-    );
-
-    return interaction.update({ embeds: [embed], components: [row1, row2, row3, row4] });
+    const view = buildJeuxMenuView(userId);
+    return interaction.update({ embeds: [view.embed], components: view.components });
   }
 
   // --------------------------
@@ -10780,6 +10999,9 @@ async function handleZodiComponentInteraction(interaction) {
   // --------------------------
   // Blackjack
   // --------------------------
+  if (interaction.customId === "blackjack_multiplayer_create") return createBlackjackMultiplayerTable(interaction, userId);
+  if (interaction.customId.startsWith("bjmp_")) return handleBlackjackMultiplayerInteraction(interaction);
+
   if (interaction.customId === "jeu_blackjack") {
     if (!isBlackjackOwner(interaction)) {
       return interaction.reply({ content: "\u274C Ce Blackjack appartient à un autre joueur.", ephemeral: true });
@@ -12074,19 +12296,8 @@ async function handleZodiComponentInteraction(interaction) {
       try { return interaction.reply({ content: '❌ Accès réservé (admin unique).', ephemeral: true }); } catch (e) { return; }
     }
 
-    const embed = new EmbedBuilder()
-      .setTitle("\u{1F916} Zodi - Menu Principal")
-      .setDescription("\u{1F3AE} Jeux");
-
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("menu_jeux").setLabel("\u{1F3AE} Jeux").setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId("admin_entry").setLabel("\u{1F512} Admin").setStyle(ButtonStyle.Danger)
-    );
-    const row2 = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("delete_embed").setLabel("\u{1F5D1}\u{FE0F} Supprimer").setStyle(ButtonStyle.Danger),
-      buildRefreshButton()
-    );
-    return interaction.update({ embeds: [embed], components: [row, row2] });
+    const mainMenuView = buildMainMenuView();
+    return interaction.update({ embeds: [mainMenuView.embed], components: mainMenuView.components });
   }
 
   // --------------------------
@@ -12573,6 +12784,10 @@ async function handleZodiModalInteraction(modalInteraction) {
     try { return modalInteraction.reply({ content: "🛠️ Le bot est en maintenance. Seul l'administrateur peut l'utiliser.", ephemeral: true }); } catch (e) { return; }
   }
   const cid = modalInteraction.customId || '';
+  if (cid.startsWith("feat_")) {
+    try { await zodiFeatures.handleModal(modalInteraction); } catch (e) { console.error("features modal error:", e); }
+    return;
+  }
   if (!(cid.startsWith('memocoin_modal_') || cid.startsWith('steal_modal_') || cid.startsWith('donate_modal_') || cid.startsWith('chatgpt_modal_') || cid.startsWith('zodi_chat_modal_') || cid.startsWith('shop_qty_modal_') || cid.startsWith('game_shop_qty_modal_') || cid.startsWith('merchant_qty_modal_') || cid.startsWith('bank_convert_modal_') || cid.startsWith('mc_craft_qty_modal_') || cid.startsWith('mc_smelt_qty_modal_') || cid.startsWith('cyber_modal_'))) return;
 
   if (cid.startsWith("cyber_modal_tempban_") || cid.startsWith("cyber_modal_silence_")) {
@@ -15406,6 +15621,7 @@ zodiClient.on("error", err => {
   if (isTransientDiscordNetworkError(err)) scheduleDiscordLoginRetry("Erreur reseau Discord");
 });
 
+try { zodiFeatures.start(); } catch (e) { console.error("features start error:", e); }
 startDiscordLogin();
 
 // sauvegarde des données avant arrêt
