@@ -1,0 +1,42 @@
+name: One-shot nouveautes (temporaire)
+on:
+  push:
+    branches: [feat/nouveautes-activites]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/nouveautes-activites
+      - name: Recuperer et appliquer
+        shell: bash
+        run: |
+          set -euo pipefail
+          dl() {
+            local page link
+            page=$(curl -fsSL --retry 3 --retry-delay 3 -m 60 "$1")
+            link=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -1)
+            test -n "$link"
+            curl -fsSL --retry 3 --retry-delay 3 -m 180 "$link" -o "$2"
+          }
+          mkdir -p discord-bot/features
+          dl "https://tmpfiles.org/dl/w0A3k0KMd9WU/idx_official.js" discord-bot/index.js
+          dl "https://tmpfiles.org/dl/wrADkUKUdmM2/features_index.js" discord-bot/features/index.js
+          dl "https://tmpfiles.org/dl/w9AAkAK4dIU4/features_logic.js" discord-bot/features/logic.js
+          cat > /tmp/sums.txt <<'SUMS'
+          7bc7872031bbfa668b4911659b7656e5ec3986d8efcfe1d855e6291bbe36b1f7  discord-bot/index.js
+          7b8b85edfa7fe914275aef76ce37d061f869c99ce001c19c8ee83677c33e27d7  discord-bot/features/index.js
+          622edc7a7498dcd24a031e1c8ee6478e720e39828a85bd3e6a42ced8d0e83342  discord-bot/features/logic.js
+          SUMS
+          sha256sum -c /tmp/sums.txt
+          node --check discord-bot/index.js
+          node --check discord-bot/features/index.js
+          node --check discord-bot/features/logic.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add discord-bot/index.js discord-bot/features/index.js discord-bot/features/logic.js
+          git commit -m "feat(nouveautes): module features et branchement index.js"
+          git push origin HEAD:feat/nouveautes-activites
