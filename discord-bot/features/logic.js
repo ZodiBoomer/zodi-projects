@@ -491,6 +491,98 @@ function p4BotMove(board, bot = "O", human = "X", random = Math.random) {
   return valid[Math.floor(random() * valid.length)];
 }
 
+// ---------- Blackjack ----------
+const BJ_SUITS = ["♠", "♥", "♦", "♣"];
+const BJ_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+const BJ_MAX_PLAYERS = 5;
+const BJ_DEALER_STAND = 17;
+const BJ_REWARDS = { natural: 500, win: 300, pushSolo: 50, pushMulti: 100 };
+
+function bjCreateDeck(random = Math.random) {
+  const deck = [];
+  for (const suit of BJ_SUITS) {
+    for (const rank of BJ_RANKS) deck.push({ rank, suit });
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+function bjDraw(deck) {
+  return Array.isArray(deck) && deck.length ? deck.pop() : null;
+}
+
+function bjCardLabel(card) {
+  return card && card.rank ? `${card.rank}${card.suit || ""}` : "?";
+}
+
+function bjHandTotal(hand) {
+  let total = 0;
+  let aces = 0;
+  for (const card of (Array.isArray(hand) ? hand : [])) {
+    const rank = String(card?.rank || "").toUpperCase();
+    if (rank === "A") {
+      total += 11;
+      aces += 1;
+    } else if (rank === "K" || rank === "Q" || rank === "J") {
+      total += 10;
+    } else {
+      total += Number.parseInt(rank, 10) || 0;
+    }
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces -= 1;
+  }
+  return total;
+}
+
+function bjIsNatural(hand) {
+  return Array.isArray(hand) && hand.length === 2 && bjHandTotal(hand) === 21;
+}
+
+function bjFormatHand(hand, hideHole = false) {
+  if (!Array.isArray(hand) || !hand.length) return "Aucune carte";
+  return hand.map((card, index) => (hideHole && index > 0 ? "🎴" : bjCardLabel(card))).join(" ");
+}
+
+// Résultat d'une main : "natural", "win", "push", "bust" ou "loss".
+function bjOutcome(playerHand, dealerHand) {
+  const playerTotal = bjHandTotal(playerHand);
+  const dealerTotal = bjHandTotal(dealerHand);
+  const playerNatural = bjIsNatural(playerHand);
+  const dealerNatural = bjIsNatural(dealerHand);
+  if (playerTotal > 21) return "bust";
+  if (playerNatural && dealerNatural) return "push";
+  if (playerNatural) return "natural";
+  if (dealerNatural) return "loss";
+  if (dealerTotal > 21 || playerTotal > dealerTotal) return "win";
+  if (playerTotal === dealerTotal) return "push";
+  return "loss";
+}
+
+function bjReward(outcome, mode = "solo") {
+  if (outcome === "natural") return BJ_REWARDS.natural;
+  if (outcome === "win") return BJ_REWARDS.win;
+  if (outcome === "push") return mode === "multi" ? BJ_REWARDS.pushMulti : BJ_REWARDS.pushSolo;
+  return 0;
+}
+
+// Le croupier tire jusqu'à 17 (sauf blackjack naturel déjà servi).
+function bjDealerPlay(dealerHand, deck) {
+  const hand = Array.isArray(dealerHand) ? dealerHand.slice() : [];
+  const rest = Array.isArray(deck) ? deck.slice() : [];
+  if (!bjIsNatural(hand)) {
+    while (bjHandTotal(hand) < BJ_DEALER_STAND && rest.length) {
+      const card = rest.pop();
+      if (card) hand.push(card);
+    }
+  }
+  return { dealerHand: hand, deck: rest };
+}
+
 // ---------- Pendu ----------
 const HANGMAN_MAX_ERRORS = 6;
 const HANGMAN_WORDS = [
@@ -696,6 +788,17 @@ module.exports = {
   p4BotMove,
   P4_ROWS,
   P4_COLS,
+  BJ_MAX_PLAYERS,
+  BJ_REWARDS,
+  bjCreateDeck,
+  bjDraw,
+  bjCardLabel,
+  bjHandTotal,
+  bjIsNatural,
+  bjFormatHand,
+  bjOutcome,
+  bjReward,
+  bjDealerPlay,
   HANGMAN_MAX_ERRORS,
   HANGMAN_WORDS,
   pickHangmanWord,
