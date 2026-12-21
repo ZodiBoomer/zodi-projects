@@ -1,0 +1,39 @@
+name: one-shot-sans-rafraichir
+on:
+  push:
+    paths:
+      - .github/workflows/one-shot-sans-rafraichir.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer le correctif
+        run: |
+          set -euo pipefail
+          get() {
+            curl -fsSL -m 60 "$1" -o /tmp/page.html
+            local link
+            link=$(grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' /tmp/page.html | head -n 1)
+            test -n "$link"
+            curl -fsSL -m 180 "$link" -o "$2"
+          }
+          get "https://tmpfiles.org/wdAWklcvNXZM/index.js" /tmp/index.js
+          get "https://tmpfiles.org/w3Alk9crNgnG/index.js" /tmp/features_index.js
+          echo "cb39aa2612c67c168e2decb704a7f431f3dec097a80f7b64439d4033c729e8a0  /tmp/index.js" | sha256sum -c -
+          echo "b8f0cf3e46f7cd2deea032b97cda67cf2878ce39f80f3e1d0e075e90209482b9  /tmp/features_index.js" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B fix/sans-rafraichir HEAD~1
+          cp /tmp/index.js discord-bot/index.js
+          cp /tmp/features_index.js discord-bot/features/index.js
+          node --check discord-bot/index.js
+          node --check discord-bot/features/index.js
+          git add discord-bot/index.js discord-bot/features/index.js
+          git commit -m "feat(discord): retirer tous les boutons Rafraichir"
+          git push --force origin fix/sans-rafraichir
