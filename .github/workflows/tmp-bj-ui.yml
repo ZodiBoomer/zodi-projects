@@ -1,0 +1,44 @@
+name: tmp-bj-ui
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and check
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/in
+          fetch() {
+            local page="$1" out="$2" dl=""
+            dl=$(curl -fsSL "$page" | grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' | head -1)
+            test -n "$dl"
+            curl -fsSL "$dl" -o "$out"
+          }
+          fetch https://tmpfiles.org/w5AV4MK4FvbC/index.js /tmp/in/index.js
+          fetch https://tmpfiles.org/wuAn49KnFlvG/logic.js /tmp/in/logic.js
+          cd /tmp/in
+          sha256sum -c <<'EOF'
+          050c6b5098e4d4e7c1efff5134c01af5d38bcb03c9211fca2ee6463bc65de5d8  index.js
+          63176fa1024b147246ed7dd2791be83798ac4ebc6f034d04eb85be79d97e47f2  logic.js
+          EOF
+          node --check index.js
+          node --check logic.js
+      - name: Push branch
+        run: |
+          set -euo pipefail
+          git config user.name "ZodiBot publish"
+          git config user.email "publish@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B feat/blackjack-interface origin/main
+          git rm -f .github/workflows/tmp-bj-ui.yml
+          cp /tmp/in/index.js discord-bot/features/index.js
+          cp /tmp/in/logic.js discord-bot/features/logic.js
+          git add discord-bot/features/index.js discord-bot/features/logic.js
+          git commit -m "feat(discord): nouvelle interface de table pour le blackjack"
+          git push origin feat/blackjack-interface
