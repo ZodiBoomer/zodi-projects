@@ -1,0 +1,42 @@
+name: one-shot blackjack regles
+on:
+  workflow_dispatch:
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Telecharger et appliquer
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dl
+          dl() {
+            page_url="$1"
+            out="$2"
+            signed=$(curl -fsSL "$page_url" | grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' | head -1)
+            curl -fsSL "$signed" -o "$out"
+          }
+          check() { echo "$2  $1" | sha256sum -c -; }
+          dl "https://tmpfiles.org/wZA1klQqFJN5/index.js" /tmp/dl/features-index.js
+          dl "https://tmpfiles.org/weAIkFQyFuEO/logic.js" /tmp/dl/logic.js
+          dl "https://tmpfiles.org/wlAFkcQHOD6H/index.js" /tmp/dl/index.js
+          check /tmp/dl/features-index.js d2427b8ac85987ff686fd927ead09fba95e49e82eee9500d163cb2ff5c51f97a
+          check /tmp/dl/logic.js 37289be7d0566cc43bd14cb9cf1c200b6219c68781c9b5797be7e38e9481902e
+          check /tmp/dl/index.js 02347f049a8682a4dff38c8b09266f62d5dfca83dda5ee917afe1a5c4b0580a6
+          git checkout -B feat/blackjack-regles origin/main
+          cp /tmp/dl/features-index.js discord-bot/features/index.js
+          cp /tmp/dl/logic.js discord-bot/features/logic.js
+          cp /tmp/dl/index.js discord-bot/index.js
+          node --check discord-bot/features/index.js
+          node --check discord-bot/features/logic.js
+          node --check discord-bot/index.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add discord-bot/features/index.js discord-bot/features/logic.js discord-bot/index.js
+          git commit -m "feat(discord): regles du blackjack, options de mise et bouton Miser corrige"
+          git push --force origin feat/blackjack-regles
