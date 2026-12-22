@@ -567,6 +567,23 @@ function bjFormatHand(hand, hideHole = false) {
   return hand.map((card, index) => (hideHole && index > 0 ? "🎴" : bjCardLabel(card))).join(" ");
 }
 
+// Affichage visuel de la table : chaque carte devient un emoji de carte à jouer.
+const BJ_CARD_BACK = "\u{1F0A0}";
+const BJ_SUIT_BASES = { "♠": 0x1f0a0, "♥": 0x1f0b0, "♦": 0x1f0c0, "♣": 0x1f0d0 };
+const BJ_RANK_OFFSETS = { A: 0x01, "2": 0x02, "3": 0x03, "4": 0x04, "5": 0x05, "6": 0x06, "7": 0x07, "8": 0x08, "9": 0x09, "10": 0x0a, J: 0x0b, Q: 0x0d, K: 0x0e };
+
+function bjCardEmoji(card) {
+  const offset = BJ_RANK_OFFSETS[String(card?.rank || "").toUpperCase()];
+  const base = BJ_SUIT_BASES[card?.suit];
+  if (!offset || !base) return BJ_CARD_BACK;
+  return String.fromCodePoint(base + offset);
+}
+
+function bjFormatHandEmoji(hand, hideHole = false) {
+  if (!Array.isArray(hand) || !hand.length) return `${BJ_CARD_BACK} ${BJ_CARD_BACK}`;
+  return hand.map((card, index) => (hideHole && index > 0 ? BJ_CARD_BACK : bjCardEmoji(card))).join(" ");
+}
+
 // Résultat d'une main : "natural", "win", "push", "bust" ou "loss".
 // playerNatural : true/false pour forcer (après séparation, un 21 en 2 cartes n'est pas un blackjack).
 function bjOutcome(playerHand, dealerHand, options = {}) {
@@ -841,6 +858,9 @@ module.exports = {
   bjCanSplit,
   bjInsuranceAmount,
   bjFormatHand,
+  BJ_CARD_BACK,
+  bjCardEmoji,
+  bjFormatHandEmoji,
   bjOutcome,
   bjProfit,
   bjPayout,
