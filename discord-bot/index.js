@@ -4729,6 +4729,7 @@ function isModalTriggerCustomId(customId) {
   if (customId.startsWith("mm_shop_buy_")) return true;
   if (customId.startsWith("memocoin_") && customId !== "memocoin_select_user") return true;
   if (customId.startsWith("feat_modal_")) return true;
+  if (customId === "feat_bj_bet") return true;
   return false;
 }
 

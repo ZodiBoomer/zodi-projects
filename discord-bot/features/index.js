@@ -983,7 +983,7 @@ module.exports = function createFeatures(ctx) {
         "**🧟 Apocalypse Zombie** : explore, fouille, combats et améliore ta base.",
         "**🎲 Hasard** : dés configurables et pile ou face. **💸 Jeux d'argent** : roulette, Casino, Slotomania.",
         "**🔮 Horoscope** : prédiction et oracle du jour.",
-        "**Nouveaux jeux** : ⭕ Morpion et 🔴 Puissance 4 (contre Zodi ou en duel à deux joueurs), 🃏 Blackjack (contre Zodi ou jusqu'à 5 joueurs, avec mises en Memocoins et plusieurs manches), 🪢 Pendu, 🧠 Devinette Zodi, ⚔️ Raid de boss."
+        "**Nouveaux jeux** : ⭕ Morpion et 🔴 Puissance 4 (contre Zodi ou en duel à deux joueurs), 🃏 Blackjack (contre Zodi ou jusqu'à 5 joueurs, mises de 10 à 100 Memocoins, doubler, séparer, assurance, abandon, plusieurs manches), 🪢 Pendu, 🧠 Devinette Zodi, ⚔️ Raid de boss."
       ].join("\n\n")
     },
     activity: {
@@ -1481,12 +1481,17 @@ module.exports = function createFeatures(ctx) {
       .setTitle("🃏 Blackjack")
       .setColor(0x27ae60)
       .setDescription(
-        "Approche-toi de 21 sans dépasser et bats le croupier Zodi. Chaque manche se joue avec une mise en Memocoins.\n\n" +
-        `**💰 Mise** : minimum ${L.BJ_MIN_BET} Memocoins, maximum ${L.BJ_MAX_BET}. Tu mises avec ton argent du bot.\n` +
-        "**💵 Gains** : victoire = tu gagnes autant que ta mise. Blackjack naturel (21 en 2 cartes) = 1,5 fois ta mise. Égalité = mise remboursée. Défaite = mise perdue.\n" +
-        "**🔁 Plusieurs manches** : après chaque manche, place une nouvelle mise et rejoue. Les gains s'additionnent.\n\n" +
+        "Approche-toi de 21 sans dépasser et bats le croupier Zodi. Chaque manche se joue avec une mise en Memocoins (ton argent du bot).\n\n" +
+        `**💰 Mise initiale** : de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins.\n` +
+        "**💵 Paiements** : victoire 1 contre 1. Blackjack naturel (21 avec 2 cartes) : 3 contre 2 (1,5 fois la mise). Égalité : mise remboursée. Défaite : mise perdue.\n" +
+        "**🎯 Options de mise** :\n" +
+        "• ⏬ **Doubler** : sur tes 2 premières cartes, ajoute une mise égale et reçois une seule carte.\n" +
+        "• ✂️ **Séparer** : sur 2 cartes de même valeur, forme 2 mains avec une mise égale sur chacune (une seule séparation).\n" +
+        "• 🛡️ **Assurance** : si le croupier montre un As, mise la moitié de ta mise. Elle est payée 2 contre 1 s'il a un blackjack.\n" +
+        "• 🏳️ **Abandonner** : sur tes 2 premières cartes, tu récupères la moitié de ta mise.\n\n" +
+        "**🔁 Plusieurs manches** : après chaque manche, place une nouvelle mise et rejoue. Les gains s'additionnent.\n" +
         "**🤖 Contre Zodi** : solo contre le croupier.\n" +
-        "**👥 Multijoueur** : jusqu'à 5 joueurs, chacun sa couleur (🔴 🔵 🟢 🟡 🟣). Chacun mise, puis joue à son tour.\n\n" +
+        "**👥 Multijoueur** : jusqu'à 5 joueurs, chacun sa couleur (🔴 🔵 🟢 🟡 🟣).\n\n" +
         "Le croupier reste sur 17."
       );
     const row = new ActionRowBuilder().addComponents(
@@ -1497,8 +1502,27 @@ module.exports = function createFeatures(ctx) {
     return { embed, components: [row] };
   }
 
+  function createBjHand(bet, cards, natural = false, fromSplit = false) {
+    return { bet, cards, natural, fromSplit, status: natural ? "natural" : "playing", result: null, payout: 0, net: 0 };
+  }
+
   function createBjPlayer(userId) {
-    return { userId, hand: [], status: "waiting", result: null, bet: 0, lastBet: 0, payout: 0, net: 0, totalGain: 0, rounds: 0 };
+    return {
+      userId,
+      hands: [],
+      handIndex: 0,
+      status: "waiting",
+      result: null,
+      bet: 0,
+      lastBet: 0,
+      insurance: 0,
+      insurancePayout: 0,
+      staked: 0,
+      returned: 0,
+      net: 0,
+      totalGain: 0,
+      rounds: 0
+    };
   }
 
   function createBjSession(mode, hostId, messageId) {
@@ -1513,6 +1537,7 @@ module.exports = function createFeatures(ctx) {
       deck: [],
       turnIndex: 0,
       currentPlayerId: null,
+      insurancePending: [],
       status: mode === "solo" ? "betting" : "lobby",
       createdAt: Date.now()
     };
@@ -1527,36 +1552,53 @@ module.exports = function createFeatures(ctx) {
     if (result === "win") return "Gagné";
     if (result === "push") return "Égalité";
     if (result === "bust") return "Dépasse 21";
+    if (result === "surrender") return "Abandon";
     return "Perdu";
   }
 
-  function bjPlayerStatusLabel(player) {
-    if (player.status === "playing") return "À jouer";
-    if (player.status === "stand") return "Reste";
-    if (player.status === "bust") return "Dépasse 21";
-    if (player.status === "natural") return "Blackjack naturel";
-    if (player.status === "done") return bjResultLabel(player.result);
+  function bjHandStatusLabel(hand) {
+    if (hand.status === "playing") return "À jouer";
+    if (hand.status === "stand") return "Reste";
+    if (hand.status === "bust") return "Dépasse 21";
+    if (hand.status === "natural") return "Blackjack naturel";
+    if (hand.status === "surrender") return "Abandon";
+    if (hand.status === "done") return bjResultLabel(hand.result);
     return "Prêt";
   }
 
   function bjFinishedNotice(session) {
     const dealerTotal = L.bjHandTotal(session.dealerHand);
-    const lines = session.players.map((player) => {
+    const lines = [];
+    for (const player of session.players) {
       const who = session.mode === "solo" ? "Toi" : `<@${player.userId}>`;
-      if (player.result === "natural") return `🎉 ${who} : blackjack naturel ! ${formatSigned(player.net)} Memocoins (mise ${player.bet}).`;
-      if (player.result === "win") return `🎉 ${who} : gagne ${formatSigned(player.net)} Memocoins (mise ${player.bet}).`;
-      if (player.result === "push") return `🤝 ${who} : égalité, mise remboursée (${player.bet} Memocoins).`;
-      if (player.result === "bust") return `💥 ${who} : dépasse 21, mise perdue (-${player.bet}).`;
-      return `😅 ${who} : perd ${L.bjHandTotal(player.hand)} contre ${dealerTotal}, mise perdue (-${player.bet}).`;
-    });
+      player.hands.forEach((hand, index) => {
+        const tag = player.hands.length > 1 ? ` (main ${index + 1})` : "";
+        if (hand.result === "natural") lines.push(`🎉 ${who}${tag} : blackjack naturel ! ${formatSigned(hand.net)} Memocoins (mise ${hand.bet}).`);
+        else if (hand.result === "win") lines.push(`🎉 ${who}${tag} : gagne ${formatSigned(hand.net)} Memocoins (mise ${hand.bet}).`);
+        else if (hand.result === "push") lines.push(`🤝 ${who}${tag} : égalité, mise remboursée (${hand.bet} Memocoins).`);
+        else if (hand.result === "bust") lines.push(`💥 ${who}${tag} : dépasse 21, mise perdue (-${hand.bet}).`);
+        else if (hand.result === "surrender") lines.push(`🏳️ ${who}${tag} : abandon, ${hand.payout} Memocoin(s) rendu(s) sur ${hand.bet}.`);
+        else lines.push(`😅 ${who}${tag} : perd ${L.bjHandTotal(hand.cards)} contre ${dealerTotal}, mise perdue (-${hand.bet}).`);
+      });
+      if (player.insurance > 0) {
+        lines.push(player.insurancePayout > 0
+          ? `🛡️ ${who} : assurance gagnée, +${player.insurancePayout} Memocoins (mise ${player.insurance}, payée 2 contre 1).`
+          : `🛡️ ${who} : assurance perdue (-${player.insurance}).`);
+      }
+      lines.push(`${who} : total de la manche ${formatSigned(player.net)} Memocoin(s).`);
+    }
     return `🏁 Manche ${session.round} terminée — croupier : ${dealerTotal}.\n${lines.join("\n")}`;
   }
 
   function buildBjView(session, notice = "") {
-    const dealerHidden = session.status === "playing";
-    const dealerText = session.status === "lobby" || session.status === "betting"
-      ? "Les cartes ne sont pas encore distribuées."
-      : `${L.bjFormatHand(session.dealerHand, dealerHidden)}\nTotal : ${dealerHidden ? `${L.bjHandTotal(session.dealerHand.slice(0, 1))} + ?` : L.bjHandTotal(session.dealerHand)}`;
+    let dealerText;
+    if (session.status === "lobby" || session.status === "betting") {
+      dealerText = "Les cartes ne sont pas encore distribuées.";
+    } else if (session.status === "insurance" || session.status === "playing") {
+      dealerText = `${L.bjFormatHand(session.dealerHand, true)}\nTotal visible : ${L.bjHandTotal(session.dealerHand.slice(0, 1))} + ?`;
+    } else {
+      dealerText = `${L.bjFormatHand(session.dealerHand)}\nTotal : ${L.bjHandTotal(session.dealerHand)}`;
+    }
     const currentIndex = session.players.findIndex((p) => p.userId === session.currentPlayerId);
     let statusText;
     if (session.status === "lobby") {
@@ -1564,26 +1606,48 @@ module.exports = function createFeatures(ctx) {
     } else if (session.status === "betting") {
       statusText = session.mode === "multi" && bjAllBet(session)
         ? `✅ Manche ${session.round + 1} : toutes les mises sont placées. Le créateur peut cliquer sur **Distribuer**.`
-        : `💰 Manche ${session.round + 1} : placez votre mise avec **Miser** (minimum ${L.BJ_MIN_BET} Memocoins). Les cartes sont distribuées quand tout le monde a misé.`;
+        : `💰 Manche ${session.round + 1} : placez votre mise avec **Miser** (de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins). Les cartes sont distribuées quand tout le monde a misé.`;
+    } else if (session.status === "insurance") {
+      statusText = "🛡️ Le croupier montre un As. Chaque joueur choisit : **Assurance** (la moitié de ta mise, payée 2 contre 1 s'il a un blackjack) ou **Continuer sans assurance**.";
     } else if (session.status === "playing") {
-      statusText = `${bjColor(currentIndex)} Au tour de <@${session.currentPlayerId}>`;
+      const currentPlayer = session.players.find((p) => p.userId === session.currentPlayerId);
+      const handNote = currentPlayer && currentPlayer.hands.length > 1 ? ` (main ${currentPlayer.handIndex + 1}/${currentPlayer.hands.length})` : "";
+      statusText = `${bjColor(currentIndex)} Au tour de <@${session.currentPlayerId}>${handNote}`;
     } else {
       statusText = bjFinishedNotice(session);
     }
     const playerText = session.players.map((player, index) => {
-      let detail;
+      let body;
       if (session.status === "lobby") {
-        detail = "Prêt";
+        body = "Prêt";
       } else if (session.status === "betting") {
-        detail = player.bet > 0 ? `Mise : ${player.bet} Memocoins ✅` : "Mise à placer";
+        body = player.bet > 0 ? `Mise : ${player.bet} Memocoins ✅` : "Mise à placer";
+      } else if (session.status === "insurance") {
+        const state = player.insurance > 0
+          ? `Assurance : ${player.insurance} Memocoins ✅`
+          : (session.insurancePending.includes(player.userId) ? "Assurance : à choisir" : "Assurance : refusée");
+        body = `Mise : ${player.bet} Memocoins · ${state}`;
+      } else if (session.status === "playing") {
+        const lines = player.hands.map((hand, hi) => {
+          const cards = L.bjFormatHand(hand.cards);
+          const total = L.bjHandTotal(hand.cards);
+          const active = player.userId === session.currentPlayerId && player.handIndex === hi ? " 👈" : "";
+          const base = `${cards} (${total}) · Mise ${hand.bet} · ${bjHandStatusLabel(hand)}${active}`;
+          return player.hands.length > 1 ? `Main ${hi + 1} : ${base}` : base;
+        });
+        body = lines.join("\n   ");
       } else {
-        const handText = player.hand.length ? `${L.bjFormatHand(player.hand)} (${L.bjHandTotal(player.hand)})` : "Aucune carte";
-        detail = session.status === "finished"
-          ? `${handText} · ${bjPlayerStatusLabel(player)} · ${formatSigned(player.net)} Memocoins (mise ${player.bet})`
-          : `${handText} · Mise : ${player.bet} · ${bjPlayerStatusLabel(player)}`;
+        const lines = player.hands.map((hand, hi) => {
+          const base = `${L.bjFormatHand(hand.cards)} (${L.bjHandTotal(hand.cards)}) · ${bjHandStatusLabel(hand)} · ${formatSigned(hand.net)} Memocoins (mise ${hand.bet})`;
+          return player.hands.length > 1 ? `Main ${hi + 1} : ${base}` : base;
+        });
+        if (player.insurance > 0) {
+          lines.push(`🛡️ Assurance ${player.insurancePayout > 0 ? `gagnée ${formatSigned(player.insurancePayout - player.insurance)}` : `perdue -${player.insurance}`} Memocoins`);
+        }
+        body = lines.join("\n   ");
       }
       const total = player.rounds > 0 ? ` · total : ${formatSigned(player.totalGain)} Memocoins` : "";
-      return `${bjColor(index)} <@${player.userId}> — ${detail}${total}`;
+      return `${bjColor(index)} <@${player.userId}> — ${body}${total}`;
     }).join("\n");
     const footer = session.mode === "solo"
       ? `Contre Zodi · Manche ${session.round}`
@@ -1595,7 +1659,7 @@ module.exports = function createFeatures(ctx) {
       .addFields(
         { name: "🎩 Croupier Zodi", value: dealerText, inline: false },
         { name: "👥 Joueurs", value: playerText, inline: false },
-        { name: "📜 Règles", value: `Mise min. ${L.BJ_MIN_BET} Memocoins. Victoire : gain = mise. Blackjack naturel : 1,5 fois la mise. Égalité : mise remboursée. Croupier reste sur 17.`, inline: false }
+        { name: "📜 Règles", value: `Mise de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins. Victoire 1 contre 1, blackjack naturel 3 contre 2, égalité remboursée. Doubler, séparer, assurance 2 contre 1, abandon (moitié rendue). Croupier reste sur 17.`, inline: false }
       )
       .setFooter({ text: footer })
       .setTimestamp();
@@ -1616,12 +1680,26 @@ module.exports = function createFeatures(ctx) {
       }
       comps.push(navGames());
       rows.push(new ActionRowBuilder().addComponents(...comps));
+    } else if (session.status === "insurance") {
+      rows.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("feat_bj_insure").setLabel("🛡️ Assurance").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId("feat_bj_noinsure").setLabel("▶️ Continuer sans assurance").setStyle(ButtonStyle.Secondary),
+        navGames()
+      ));
     } else if (session.status === "playing") {
+      const currentPlayer = session.players.find((p) => p.userId === session.currentPlayerId) || null;
+      const hand = currentPlayer ? currentPlayer.hands[currentPlayer.handIndex] || null : null;
+      const twoCards = Boolean(hand && hand.status === "playing" && hand.cards.length === 2);
+      const canSplit = Boolean(twoCards && !hand.fromSplit && currentPlayer.hands.length < 2 && L.bjCanSplit(hand.cards));
+      const canSurrender = Boolean(twoCards && !hand.fromSplit);
       rows.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("feat_bj_hit").setLabel("🂠 Tirer").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId("feat_bj_stand").setLabel("✋ Rester").setStyle(ButtonStyle.Primary),
-        navGames()
+        new ButtonBuilder().setCustomId("feat_bj_double").setLabel("⏬ Doubler").setStyle(ButtonStyle.Secondary).setDisabled(!twoCards),
+        new ButtonBuilder().setCustomId("feat_bj_split").setLabel("✂️ Séparer").setStyle(ButtonStyle.Secondary).setDisabled(!canSplit),
+        new ButtonBuilder().setCustomId("feat_bj_surrender").setLabel("🏳️ Abandonner").setStyle(ButtonStyle.Danger).setDisabled(!canSurrender)
       ));
+      rows.push(new ActionRowBuilder().addComponents(navGames()));
     } else {
       rows.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("feat_bj_next").setLabel("🔄 Manche suivante").setStyle(ButtonStyle.Success),
@@ -1631,6 +1709,28 @@ module.exports = function createFeatures(ctx) {
     return { embed, components: rows };
   }
 
+  function resolveBjInsurance(session) {
+    const dealerNatural = L.bjIsNatural(session.dealerHand);
+    for (const player of session.players) {
+      if (player.insurance > 0) {
+        if (dealerNatural) {
+          player.insurancePayout = player.insurance * 3;
+          ctx.addMemocoin(player.userId, player.insurancePayout);
+        } else {
+          player.insurancePayout = 0;
+        }
+      }
+    }
+    ctx.saveData();
+    if (dealerNatural) {
+      finishBjRound(session);
+      return true;
+    }
+    session.status = "playing";
+    advanceBjTurn(session);
+    return false;
+  }
+
   function finishBjRound(session) {
     const played = L.bjDealerPlay(session.dealerHand, session.deck);
     session.dealerHand = played.dealerHand;
@@ -1638,15 +1738,24 @@ module.exports = function createFeatures(ctx) {
     session.currentPlayerId = null;
     session.status = "finished";
     for (const player of session.players) {
-      const outcome = L.bjOutcome(player.hand, session.dealerHand);
-      const payout = L.bjPayout(player.bet, outcome);
-      player.result = outcome;
-      player.payout = payout;
-      player.net = payout - player.bet;
+      let returned = player.insurancePayout || 0;
+      for (const hand of player.hands) {
+        const outcome = hand.status === "surrender"
+          ? "surrender"
+          : L.bjOutcome(hand.cards, session.dealerHand, { playerNatural: hand.natural });
+        const payout = L.bjPayout(hand.bet, outcome);
+        hand.result = outcome;
+        hand.payout = payout;
+        hand.net = payout - hand.bet;
+        hand.status = "done";
+        if (payout > 0) ctx.addMemocoin(player.userId, payout);
+        returned += payout;
+      }
+      player.returned = returned;
+      player.net = returned - player.staked;
       player.totalGain += player.net;
       player.rounds += 1;
       player.status = "done";
-      if (payout > 0) ctx.addMemocoin(player.userId, payout);
       trackAction(player.userId, ["game", "bj"]);
     }
     ctx.saveData();
@@ -1661,10 +1770,15 @@ module.exports = function createFeatures(ctx) {
     }
     while (session.turnIndex < session.players.length) {
       const player = session.players[session.turnIndex];
-      if (player.status === "playing") {
-        session.currentPlayerId = player.userId;
-        return;
+      while (player.handIndex < player.hands.length) {
+        const hand = player.hands[player.handIndex];
+        if (hand.status === "playing") {
+          session.currentPlayerId = player.userId;
+          return;
+        }
+        player.handIndex += 1;
       }
+      player.handIndex = 0;
       session.turnIndex += 1;
     }
     finishBjRound(session);
@@ -1675,16 +1789,27 @@ module.exports = function createFeatures(ctx) {
     session.round += 1;
     session.deck = L.bjCreateDeck();
     session.dealerHand = [L.bjDraw(session.deck), L.bjDraw(session.deck)].filter(Boolean);
+    session.insurancePending = [];
     for (const player of session.players) {
-      player.hand = [L.bjDraw(session.deck), L.bjDraw(session.deck)].filter(Boolean);
+      const cards = [L.bjDraw(session.deck), L.bjDraw(session.deck)].filter(Boolean);
+      player.hands = [createBjHand(player.bet, cards, L.bjIsNatural(cards), false)];
+      player.handIndex = 0;
       player.result = null;
-      player.payout = 0;
+      player.insurance = 0;
+      player.insurancePayout = 0;
+      player.staked = player.bet;
+      player.returned = 0;
       player.net = 0;
-      player.status = L.bjIsNatural(player.hand) ? "natural" : "playing";
+      player.status = "playing";
     }
-    session.status = "playing";
     session.turnIndex = 0;
     session.currentPlayerId = null;
+    if (session.dealerHand[0] && String(session.dealerHand[0].rank || "").toUpperCase() === "A") {
+      session.status = "insurance";
+      session.insurancePending = session.players.map((p) => p.userId);
+      return true;
+    }
+    session.status = "playing";
     advanceBjTurn(session);
     return true;
   }
@@ -1702,7 +1827,7 @@ module.exports = function createFeatures(ctx) {
     const session = createBjSession(mode, userId, messageId);
     blackjackSessions.set(messageId, session);
     if (mode === "solo") {
-      return show(interaction, buildBjView(session, `💰 Place ta mise avec **Miser** (minimum ${L.BJ_MIN_BET} Memocoins) pour commencer la manche.`));
+      return show(interaction, buildBjView(session, `💰 Place ta mise avec **Miser** (de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins) pour commencer la manche.`));
     }
     return show(interaction, buildBjView(session, "Table créée : tu es déjà inscrit. Clique sur **Rejoindre** pour entrer (5 joueurs maximum)."));
   }
@@ -1748,7 +1873,7 @@ module.exports = function createFeatures(ctx) {
       return null;
     }
     session.status = "betting";
-    return show(interaction, buildBjView(session, `💰 Placez vos mises avec **Miser** (minimum ${L.BJ_MIN_BET} Memocoins), puis le créateur clique sur **Distribuer**.`));
+    return show(interaction, buildBjView(session, `💰 Placez vos mises avec **Miser** (de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins), puis le créateur clique sur **Distribuer**.`));
   }
 
   async function handleBjBetOpen(interaction, userId) {
@@ -1773,13 +1898,15 @@ module.exports = function createFeatures(ctx) {
       return null;
     }
     const previous = player.bet > 0 ? player.bet : (player.lastBet || 0);
-    const suggested = previous > 0 ? Math.min(previous, available, L.BJ_MAX_BET) : Math.min(Math.max(L.BJ_MIN_BET, 100), available);
+    const suggested = previous > 0
+      ? Math.min(previous, available, L.BJ_MAX_BET)
+      : Math.min(Math.max(L.BJ_MIN_BET, L.BJ_MAX_BET), available);
     const modal = new ModalBuilder()
       .setCustomId(`feat_modal_bj_bet_${session.messageId}`)
       .setTitle("Blackjack — ta mise");
     const input = new TextInputBuilder()
       .setCustomId("bet")
-      .setLabel(`Mise en Memocoins (min ${L.BJ_MIN_BET})`)
+      .setLabel(`Mise en Memocoins (${L.BJ_MIN_BET} à ${L.BJ_MAX_BET})`)
       .setPlaceholder(`Tu as ${balance} Memocoins`)
       .setStyle(TextInputStyle.Short)
       .setRequired(true)
@@ -1830,7 +1957,9 @@ module.exports = function createFeatures(ctx) {
     let notice = `💰 <@${userId}> mise ${bet} Memocoins.`;
     if (session.mode === "solo" && bjAllBet(session)) {
       dealBjRound(session);
-      notice = `💰 Mise de ${bet} Memocoins placée. 🎲 Manche ${session.round} : les cartes sont distribuées !`;
+      notice = session.status === "insurance"
+        ? `💰 Mise de ${bet} Memocoins placée. 🎲 Manche ${session.round} : cartes distribuées. 🛡️ Le croupier montre un As : prends l'assurance ou continue sans.`
+        : `💰 Mise de ${bet} Memocoins placée. 🎲 Manche ${session.round} : les cartes sont distribuées !`;
     } else if (session.mode === "multi") {
       notice = bjAllBet(session)
         ? `💰 <@${userId}> mise ${bet} Memocoins. Toutes les mises sont placées : le créateur peut cliquer sur **Distribuer**.`
@@ -1868,7 +1997,59 @@ module.exports = function createFeatures(ctx) {
       return null;
     }
     dealBjRound(session);
-    return show(interaction, buildBjView(session, `🎲 Manche ${session.round} : les cartes sont distribuées ! Chacun joue à son tour.`));
+    const notice = session.status === "insurance"
+      ? `🎲 Manche ${session.round} : cartes distribuées. 🛡️ Le croupier montre un As : chaque joueur choisit l'assurance ou continue sans.`
+      : `🎲 Manche ${session.round} : les cartes sont distribuées ! Chacun joue à son tour.`;
+    return show(interaction, buildBjView(session, notice));
+  }
+
+  async function handleBjInsuranceDecision(interaction, userId, take) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    if (session.status !== "insurance") {
+      await notify(interaction, "⏳ L'assurance n'est plus disponible pour cette manche.");
+      return show(interaction, buildBjView(session));
+    }
+    const player = session.players.find((p) => p.userId === userId);
+    if (!player) {
+      await notify(interaction, "❌ Cette partie ne te concerne pas.");
+      return null;
+    }
+    if (!session.insurancePending.includes(userId)) {
+      await notify(interaction, "Tu as déjà choisi pour l'assurance.");
+      return null;
+    }
+    let notice = "";
+    if (take) {
+      const amount = L.bjInsuranceAmount(player.bet);
+      if (amount <= 0) {
+        await notify(interaction, "❌ Assurance impossible avec cette mise.");
+        return null;
+      }
+      const spent = ctx.spendMemocoinInventoryThenBank(userId, amount);
+      if (!spent) {
+        await notify(interaction, `❌ Il te faut ${amount} Memocoins pour l'assurance. Choisis **Continuer sans assurance**.`);
+        return null;
+      }
+      player.insurance = amount;
+      player.staked += amount;
+      notice = `🛡️ <@${userId}> prend l'assurance pour ${amount} Memocoins.`;
+    } else {
+      player.insurance = 0;
+      notice = `✋ <@${userId}> continue sans assurance.`;
+    }
+    session.insurancePending = session.insurancePending.filter((id) => id !== userId);
+    ctx.saveData();
+    if (!session.insurancePending.length) {
+      const dealerNatural = resolveBjInsurance(session);
+      notice += dealerNatural
+        ? "\n🎩 Le croupier a un blackjack ! L'assurance est payée 2 contre 1."
+        : "\n🎩 Le croupier n'a pas de blackjack. L'assurance est perdue, la manche continue.";
+    }
+    return show(interaction, buildBjView(session, notice));
   }
 
   async function handleBjAction(interaction, userId, action) {
@@ -1889,6 +2070,10 @@ module.exports = function createFeatures(ctx) {
       await notify(interaction, "⏳ Place d'abord ta mise avec **Miser**.");
       return null;
     }
+    if (session.status === "insurance") {
+      await notify(interaction, "🛡️ Choisis d'abord l'assurance ou **Continuer sans assurance**.");
+      return null;
+    }
     if (session.status !== "playing") {
       await notify(interaction, "⏳ La partie n'a pas encore commencé.");
       return null;
@@ -1897,29 +2082,167 @@ module.exports = function createFeatures(ctx) {
       await notify(interaction, "⏳ Ce n'est pas ton tour.");
       return null;
     }
-    if (player.status !== "playing") {
+    const hand = player.hands[player.handIndex] || null;
+    if (!hand || hand.status !== "playing") {
       await notify(interaction, "Ta main est déjà terminée.");
       return null;
     }
     let notice = "";
     if (action === "hit") {
       const card = L.bjDraw(session.deck);
-      if (card) player.hand.push(card);
-      const total = L.bjHandTotal(player.hand);
+      if (card) hand.cards.push(card);
+      const total = L.bjHandTotal(hand.cards);
       if (total > 21) {
-        player.status = "bust";
+        hand.status = "bust";
         notice = `💥 <@${userId}> tire ${L.bjCardLabel(card)} et dépasse 21 avec ${total}.`;
       } else if (total === 21) {
-        player.status = "stand";
+        hand.status = "stand";
         notice = `🎯 <@${userId}> tire ${L.bjCardLabel(card)} et atteint 21.`;
       } else {
         notice = `🂠 <@${userId}> tire ${L.bjCardLabel(card)} (${total}).`;
       }
     } else {
-      player.status = "stand";
-      notice = `✋ <@${userId}> reste avec ${L.bjHandTotal(player.hand)}.`;
+      hand.status = "stand";
+      notice = `✋ <@${userId}> reste avec ${L.bjHandTotal(hand.cards)}.`;
     }
-    if (player.status !== "playing") session.turnIndex += 1;
+    if (hand.status !== "playing") player.handIndex += 1;
+    advanceBjTurn(session);
+    return show(interaction, buildBjView(session, notice));
+  }
+
+  async function handleBjDouble(interaction, userId) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    const player = session.players.find((p) => p.userId === userId);
+    if (!player) {
+      await notify(interaction, "❌ Cette partie ne te concerne pas.");
+      return null;
+    }
+    if (session.status !== "playing") {
+      await notify(interaction, "⏳ On ne peut pas doubler maintenant.");
+      return null;
+    }
+    if (session.mode === "multi" && session.currentPlayerId !== userId) {
+      await notify(interaction, "⏳ Ce n'est pas ton tour.");
+      return null;
+    }
+    const hand = player.hands[player.handIndex] || null;
+    if (!hand || hand.status !== "playing") {
+      await notify(interaction, "Ta main est déjà terminée.");
+      return null;
+    }
+    if (hand.cards.length !== 2) {
+      await notify(interaction, "❌ On ne peut doubler que sur les 2 premières cartes.");
+      return null;
+    }
+    const add = hand.bet;
+    const spent = ctx.spendMemocoinInventoryThenBank(userId, add);
+    if (!spent) {
+      await notify(interaction, `❌ Il te faut ${add} Memocoins de plus pour doubler.`);
+      return null;
+    }
+    hand.bet += add;
+    player.staked += add;
+    ctx.saveData();
+    const card = L.bjDraw(session.deck);
+    if (card) hand.cards.push(card);
+    const total = L.bjHandTotal(hand.cards);
+    hand.status = total > 21 ? "bust" : "stand";
+    const notice = `⏬ <@${userId}> double sa mise (${hand.bet} Memocoins au total) et tire ${L.bjCardLabel(card)} (${total}).`;
+    player.handIndex += 1;
+    advanceBjTurn(session);
+    return show(interaction, buildBjView(session, notice));
+  }
+
+  async function handleBjSplit(interaction, userId) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    const player = session.players.find((p) => p.userId === userId);
+    if (!player) {
+      await notify(interaction, "❌ Cette partie ne te concerne pas.");
+      return null;
+    }
+    if (session.status !== "playing") {
+      await notify(interaction, "⏳ On ne peut pas séparer maintenant.");
+      return null;
+    }
+    if (session.mode === "multi" && session.currentPlayerId !== userId) {
+      await notify(interaction, "⏳ Ce n'est pas ton tour.");
+      return null;
+    }
+    const hand = player.hands[player.handIndex] || null;
+    if (!hand || hand.status !== "playing") {
+      await notify(interaction, "Ta main est déjà terminée.");
+      return null;
+    }
+    if (hand.cards.length !== 2 || hand.fromSplit || player.hands.length >= 2 || !L.bjCanSplit(hand.cards)) {
+      await notify(interaction, "❌ On ne peut séparer que 2 cartes de même valeur, une seule fois.");
+      return null;
+    }
+    const add = hand.bet;
+    const spent = ctx.spendMemocoinInventoryThenBank(userId, add);
+    if (!spent) {
+      await notify(interaction, `❌ Il te faut ${add} Memocoins de plus pour séparer.`);
+      return null;
+    }
+    player.staked += add;
+    const second = hand.cards.pop();
+    const newHand = createBjHand(add, [second], false, true);
+    hand.fromSplit = true;
+    hand.natural = false;
+    player.hands.splice(player.handIndex + 1, 0, newHand);
+    const aces = L.bjCardValue(hand.cards[0]) === 11;
+    for (const h of [hand, newHand]) {
+      const c = L.bjDraw(session.deck);
+      if (c) h.cards.push(c);
+      if (aces) h.status = L.bjHandTotal(h.cards) > 21 ? "bust" : "stand";
+    }
+    ctx.saveData();
+    const notice = aces
+      ? `✂️ <@${userId}> sépare ses As : 2 mains de ${add} Memocoins, une seule carte chacune.`
+      : `✂️ <@${userId}> sépare ses cartes : 2 mains de ${add} Memocoins chacune.`;
+    advanceBjTurn(session);
+    return show(interaction, buildBjView(session, notice));
+  }
+
+  async function handleBjSurrender(interaction, userId) {
+    const session = getBjSession(interaction.message?.id);
+    if (!session) {
+      await notify(interaction, "⌛ Cette partie est expirée. Relance-la depuis le menu Blackjack.");
+      return null;
+    }
+    const player = session.players.find((p) => p.userId === userId);
+    if (!player) {
+      await notify(interaction, "❌ Cette partie ne te concerne pas.");
+      return null;
+    }
+    if (session.status !== "playing") {
+      await notify(interaction, "⏳ On ne peut pas abandonner maintenant.");
+      return null;
+    }
+    if (session.mode === "multi" && session.currentPlayerId !== userId) {
+      await notify(interaction, "⏳ Ce n'est pas ton tour.");
+      return null;
+    }
+    const hand = player.hands[player.handIndex] || null;
+    if (!hand || hand.status !== "playing") {
+      await notify(interaction, "Ta main est déjà terminée.");
+      return null;
+    }
+    if (hand.cards.length !== 2 || hand.fromSplit) {
+      await notify(interaction, "❌ On ne peut abandonner que sur les 2 premières cartes, avant toute action et sans séparation.");
+      return null;
+    }
+    hand.status = "surrender";
+    hand.result = "surrender";
+    const notice = `🏳️ <@${userId}> abandonne : ${L.bjPayout(hand.bet, "surrender")} Memocoins sur ${hand.bet} lui sont rendus.`;
+    player.handIndex += 1;
     advanceBjTurn(session);
     return show(interaction, buildBjView(session, notice));
   }
@@ -1940,9 +2263,13 @@ module.exports = function createFeatures(ctx) {
       return null;
     }
     for (const player of session.players) {
-      player.hand = [];
+      player.hands = [];
+      player.handIndex = 0;
       player.result = null;
-      player.payout = 0;
+      player.insurance = 0;
+      player.insurancePayout = 0;
+      player.staked = 0;
+      player.returned = 0;
       player.net = 0;
       player.status = "waiting";
       player.bet = 0;
@@ -1951,10 +2278,11 @@ module.exports = function createFeatures(ctx) {
     session.deck = [];
     session.turnIndex = 0;
     session.currentPlayerId = null;
+    session.insurancePending = [];
     session.status = "betting";
     const instructions = session.mode === "multi"
-      ? `💰 Manche ${session.round + 1} : placez vos mises avec **Miser**, puis le créateur clique sur **Distribuer**.`
-      : `💰 Manche ${session.round + 1} : place ta mise avec **Miser**.`;
+      ? `💰 Manche ${session.round + 1} : placez vos mises avec **Miser** (de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins), puis le créateur clique sur **Distribuer**.`
+      : `💰 Manche ${session.round + 1} : place ta mise avec **Miser** (de ${L.BJ_MIN_BET} à ${L.BJ_MAX_BET} Memocoins).`;
     return show(interaction, buildBjView(session, instructions));
   }
 
@@ -2225,7 +2553,7 @@ module.exports = function createFeatures(ctx) {
     const ownerId = messageId && ctx.ownerMap ? ctx.ownerMap.get(messageId) : null;
     const duelOpen = /^feat_(ttt|p4)_(join|again)$/.test(customId);
     const boardMove = /^feat_(ttt_cell_|p4_col_)/.test(customId);
-    const bjOpen = /^feat_bj_(join|start|bet|deal|hit|stand|next)$/.test(customId);
+    const bjOpen = /^feat_bj_(join|start|bet|deal|hit|stand|double|split|surrender|insure|noinsure|next)$/.test(customId);
     if (ownerId && ownerId !== userId && !duelOpen && !boardMove && !bjOpen) {
       await notify(interaction, "❌ Seul l'utilisateur de la commande peut utiliser ces boutons.");
       return;
@@ -2318,6 +2646,11 @@ module.exports = function createFeatures(ctx) {
     if (customId === "feat_bj_deal") return handleBjDeal(interaction, userId);
     if (customId === "feat_bj_hit") return handleBjAction(interaction, userId, "hit");
     if (customId === "feat_bj_stand") return handleBjAction(interaction, userId, "stand");
+    if (customId === "feat_bj_double") return handleBjDouble(interaction, userId);
+    if (customId === "feat_bj_split") return handleBjSplit(interaction, userId);
+    if (customId === "feat_bj_surrender") return handleBjSurrender(interaction, userId);
+    if (customId === "feat_bj_insure") return handleBjInsuranceDecision(interaction, userId, true);
+    if (customId === "feat_bj_noinsure") return handleBjInsuranceDecision(interaction, userId, false);
     if (customId === "feat_bj_next") return handleBjNext(interaction, userId);
 
     // Pendu
