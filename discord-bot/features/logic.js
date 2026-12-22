@@ -497,7 +497,7 @@ const BJ_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "
 const BJ_MAX_PLAYERS = 5;
 const BJ_DEALER_STAND = 17;
 const BJ_MIN_BET = 10;
-const BJ_MAX_BET = 1000000;
+const BJ_MAX_BET = 100;
 const BJ_NATURAL_RATE = 1.5;
 
 function bjCreateDeck(random = Math.random) {
@@ -545,16 +545,36 @@ function bjIsNatural(hand) {
   return Array.isArray(hand) && hand.length === 2 && bjHandTotal(hand) === 21;
 }
 
+function bjCardValue(card) {
+  const rank = String(card?.rank || "").toUpperCase();
+  if (rank === "A") return 11;
+  if (rank === "K" || rank === "Q" || rank === "J") return 10;
+  return Number.parseInt(rank, 10) || 0;
+}
+
+// Séparer : 2 cartes de même valeur (A+A, 10+figure, paire).
+function bjCanSplit(cards) {
+  return Array.isArray(cards) && cards.length === 2 && bjCardValue(cards[0]) === bjCardValue(cards[1]);
+}
+
+// Assurance : la moitié de la mise initiale.
+function bjInsuranceAmount(bet) {
+  return Math.floor(Math.max(0, Math.floor(Number(bet) || 0)) / 2);
+}
+
 function bjFormatHand(hand, hideHole = false) {
   if (!Array.isArray(hand) || !hand.length) return "Aucune carte";
   return hand.map((card, index) => (hideHole && index > 0 ? "🎴" : bjCardLabel(card))).join(" ");
 }
 
 // Résultat d'une main : "natural", "win", "push", "bust" ou "loss".
-function bjOutcome(playerHand, dealerHand) {
+// playerNatural : true/false pour forcer (après séparation, un 21 en 2 cartes n'est pas un blackjack).
+function bjOutcome(playerHand, dealerHand, options = {}) {
   const playerTotal = bjHandTotal(playerHand);
   const dealerTotal = bjHandTotal(dealerHand);
-  const playerNatural = bjIsNatural(playerHand);
+  const playerNatural = options && options.playerNatural !== undefined && options.playerNatural !== null
+    ? Boolean(options.playerNatural)
+    : bjIsNatural(playerHand);
   const dealerNatural = bjIsNatural(dealerHand);
   if (playerTotal > 21) return "bust";
   if (playerNatural && dealerNatural) return "push";
@@ -571,6 +591,7 @@ function bjProfit(bet, outcome) {
   if (outcome === "natural") return Math.floor(stake * BJ_NATURAL_RATE);
   if (outcome === "win") return stake;
   if (outcome === "push") return 0;
+  if (outcome === "surrender") return -Math.ceil(stake / 2);
   return -stake;
 }
 
@@ -816,6 +837,9 @@ module.exports = {
   bjCardLabel,
   bjHandTotal,
   bjIsNatural,
+  bjCardValue,
+  bjCanSplit,
+  bjInsuranceAmount,
   bjFormatHand,
   bjOutcome,
   bjProfit,
