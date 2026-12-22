@@ -1,0 +1,38 @@
+name: one-shot blackjack mises
+on:
+  workflow_dispatch:
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Telecharger et appliquer
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dl
+          dl() {
+            page_url="$1"
+            out="$2"
+            signed=$(curl -fsSL "$page_url" | grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' | head -1)
+            curl -fsSL "$signed" -o "$out"
+          }
+          check() { echo "$2  $1" | sha256sum -c -; }
+          dl "https://tmpfiles.org/wgATkp9yqq5L/index.js" /tmp/dl/features-index.js
+          dl "https://tmpfiles.org/wuAzk19xq6jJ/logic.js" /tmp/dl/logic.js
+          check /tmp/dl/features-index.js cd08e4c9b3f3ba39469346bf4494bba94018dcf51d380969fce58299a7484b76
+          check /tmp/dl/logic.js 2a549822b08373821dc8d672e8c669ab98da8c1b433cf6afc639bd391f0b0923
+          git checkout -B feat/blackjack-mises origin/main
+          cp /tmp/dl/features-index.js discord-bot/features/index.js
+          cp /tmp/dl/logic.js discord-bot/features/logic.js
+          node --check discord-bot/features/index.js
+          node --check discord-bot/features/logic.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add discord-bot/features/index.js discord-bot/features/logic.js
+          git commit -m "feat(discord): blackjack avec mises en Memocoins et plusieurs manches"
+          git push --force origin feat/blackjack-mises
