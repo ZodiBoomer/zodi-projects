@@ -496,7 +496,9 @@ const BJ_SUITS = ["♠", "♥", "♦", "♣"];
 const BJ_RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
 const BJ_MAX_PLAYERS = 5;
 const BJ_DEALER_STAND = 17;
-const BJ_REWARDS = { natural: 500, win: 300, pushSolo: 50, pushMulti: 100 };
+const BJ_MIN_BET = 10;
+const BJ_MAX_BET = 1000000;
+const BJ_NATURAL_RATE = 1.5;
 
 function bjCreateDeck(random = Math.random) {
   const deck = [];
@@ -563,11 +565,29 @@ function bjOutcome(playerHand, dealerHand) {
   return "loss";
 }
 
-function bjReward(outcome, mode = "solo") {
-  if (outcome === "natural") return BJ_REWARDS.natural;
-  if (outcome === "win") return BJ_REWARDS.win;
-  if (outcome === "push") return mode === "multi" ? BJ_REWARDS.pushMulti : BJ_REWARDS.pushSolo;
-  return 0;
+// Gain net d'une main selon la mise : naturel +1,5x, victoire +1x, égalité 0, perdu -1x.
+function bjProfit(bet, outcome) {
+  const stake = Math.max(0, Math.floor(Number(bet) || 0));
+  if (outcome === "natural") return Math.floor(stake * BJ_NATURAL_RATE);
+  if (outcome === "win") return stake;
+  if (outcome === "push") return 0;
+  return -stake;
+}
+
+// Total rendu au joueur après la main (mise comprise).
+function bjPayout(bet, outcome) {
+  const stake = Math.max(0, Math.floor(Number(bet) || 0));
+  return Math.max(0, stake + bjProfit(stake, outcome));
+}
+
+// Validation d'une mise. Retourne un message d'erreur ou null.
+function bjBetError(bet, available) {
+  const amount = Number(bet);
+  if (!Number.isFinite(amount) || !Number.isInteger(amount)) return "❌ La mise doit être un nombre entier de Memocoins.";
+  if (amount < BJ_MIN_BET) return `❌ La mise minimum est de ${BJ_MIN_BET} Memocoins.`;
+  if (amount > BJ_MAX_BET) return `❌ La mise maximum est de ${BJ_MAX_BET} Memocoins.`;
+  if (amount > Math.max(0, Math.floor(Number(available) || 0))) return "❌ Tu n'as pas assez de Memocoins pour cette mise.";
+  return null;
 }
 
 // Le croupier tire jusqu'à 17 (sauf blackjack naturel déjà servi).
@@ -789,7 +809,8 @@ module.exports = {
   P4_ROWS,
   P4_COLS,
   BJ_MAX_PLAYERS,
-  BJ_REWARDS,
+  BJ_MIN_BET,
+  BJ_MAX_BET,
   bjCreateDeck,
   bjDraw,
   bjCardLabel,
@@ -797,7 +818,9 @@ module.exports = {
   bjIsNatural,
   bjFormatHand,
   bjOutcome,
-  bjReward,
+  bjProfit,
+  bjPayout,
+  bjBetError,
   bjDealerPlay,
   HANGMAN_MAX_ERRORS,
   HANGMAN_WORDS,
