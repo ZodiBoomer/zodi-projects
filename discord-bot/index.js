@@ -3478,25 +3478,35 @@ function sanitizeCyberReason(rawReason, fallback = "Aucune raison fournie.") {
   return txt.slice(0, 300);
 }
 
+// « pour toujours » : sanction sans date de fin (le silence est renouvelé tout seul).
+function isCyberForeverInput(raw) {
+  const input = String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return /^(pour toujours|toujours|permanent|permanente|perm|definitif|définitif|definitive|définitive|forever|infini|illimite|illimité|∞)$/.test(input);
+}
+
+// Durée simple : un nombre seul = un nombre de jours (« 7 » = 7 jours).
+// Les unités restent acceptées : 30m, 12h, 7j, 7 jours, 2 semaines, 1mo.
 function parseCyberDurationMs(raw) {
   const input = String(raw || "").trim().toLowerCase();
   if (!input) return null;
 
-  const single = input.match(/^(\d+)\s*(mois|mo|j|h|min|m)$/i);
+  const single = input.match(/^(\d+)\s*(jours?|j|semaines?|sem|mois|mo|heures?|h|minutes?|min|m)$/i);
   if (single) {
     const value = Number(single[1]);
     const unit = single[2].toLowerCase();
     if (!Number.isFinite(value) || value <= 0) return null;
-    if (unit === "mois" || unit === "mo") return value * 30 * 24 * 60 * 60 * 1000;
-    if (unit === "j") return value * 24 * 60 * 60 * 1000;
-    if (unit === "h") return value * 60 * 60 * 1000;
+    if (unit.startsWith("mois") || unit === "mo") return value * 30 * 24 * 60 * 60 * 1000;
+    if (unit.startsWith("sem")) return value * 7 * 24 * 60 * 60 * 1000;
+    if (unit.startsWith("j")) return value * 24 * 60 * 60 * 1000;
+    if (unit.startsWith("h")) return value * 60 * 60 * 1000;
     return value * 60 * 1000;
   }
 
+  // Un nombre seul = un nombre de jours (ex. « 7 » = 7 jours).
   if (/^\d+$/.test(input)) {
-    const minutes = Number(input);
-    if (!Number.isFinite(minutes) || minutes <= 0) return null;
-    return minutes * 60 * 1000;
+    const days = Number(input);
+    if (!Number.isFinite(days) || days <= 0) return null;
+    return days * 24 * 60 * 60 * 1000;
   }
 
   return null;
@@ -3560,7 +3570,7 @@ function getCyberAlertProcessingLabel(state) {
 }
 
 function formatCyberUntilLabel(expiresAt) {
-  if (!expiresAt) return "Définitif";
+  if (!expiresAt) return "Pour toujours";
   const remaining = Math.max(0, Number(expiresAt) - Date.now());
   if (remaining <= 0) return `Expiré (${formatParisDateTime(expiresAt)})`;
   return `${formatShortDuration(remaining)} (jusqu'au ${formatParisDateTime(expiresAt)})`;
@@ -3571,19 +3581,19 @@ function buildCyberSanctionLinesForGuild(guildId, limit = 20) {
     kind: "silence",
     at: Number(entry.createdAt) || 0,
     text:
-      `🔇 <@${entry.userId}> - Réduction en silence - ${formatCyberUntilLabel(entry.expiresAt)}`
+      `🔇 <@${entry.userId}> - Réduction en silence - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
   }));
   const bans = getActiveCyberBansForGuild(guildId).map(entry => ({
     kind: "ban",
     at: Number(entry.createdAt) || 0,
     text:
-      `⛔ <@${entry.userId}> - ${entry.type === "ip" ? "Ban IP simulé" : "Ban"} - ${formatCyberUntilLabel(entry.expiresAt)}`
+      `⛔ <@${entry.userId}> - ${entry.type === "ip" ? "Ban IP simulé" : "Ban"} - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
   }));
   const quarantines = getActiveCyberQuarantinesForGuild(guildId).map(entry => ({
     kind: "quarantine",
     at: Number(entry.createdAt) || 0,
     text:
-      `🧱 <@${entry.userId}> - Quarantaine - ${formatCyberUntilLabel(entry.expiresAt)}`
+      `🧱 <@${entry.userId}> - Quarantaine - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
   }));
   const merged = [...silences, ...bans, ...quarantines].sort((a, b) => b.at - a.at);
   return merged.slice(0, Math.max(1, Math.min(50, limit))).map(x => x.text);
@@ -3630,7 +3640,8 @@ async function applyCyberSilence(guild, targetId, adminId, options = {}) {
   const member = await guild.members.fetch(targetId).catch(() => null);
   if (!member) return { ok: false, error: "Utilisateur introuvable dans le serveur." };
 
-  const durationMs = Number(options.durationMs || 0);
+  const permanent = Boolean(options.permanent);
+  const durationMs = permanent ? CYBER_MAX_SILENCE_DURATION_MS : Number(options.durationMs || 0);
   if (!Number.isFinite(durationMs) || durationMs < 60 * 1000 || durationMs > CYBER_MAX_SILENCE_DURATION_MS) {
     return { ok: false, error: "Durée invalide pour la réduction en silence." };
   }
@@ -3656,6 +3667,7 @@ async function applyCyberSilence(guild, targetId, adminId, options = {}) {
     guildId: guild.id,
     userId: targetId,
     reason,
+    permanent,
     createdAt: Date.now(),
     expiresAt: Date.now() + durationMs,
     active: true,
@@ -3663,7 +3675,7 @@ async function applyCyberSilence(guild, targetId, adminId, options = {}) {
     liftedBy: null
   };
   saveData();
-  return { ok: true, expiresAt: Date.now() + durationMs };
+  return { ok: true, expiresAt: Date.now() + durationMs, permanent };
 }
 
 async function releaseCyberSilence(guild, targetId, adminId, reason = "Réduction en silence levée") {
@@ -3704,8 +3716,9 @@ async function applyCyberQuarantine(guild, targetId, adminId, options = {}) {
   const member = await guild.members.fetch(targetId).catch(() => null);
   if (!member) return { ok: false, error: "Utilisateur introuvable dans le serveur." };
 
+  const permanent = Boolean(options.permanent);
   const durationMs = Number(options.durationMs || 0);
-  if (!Number.isFinite(durationMs) || durationMs < 60 * 1000 || durationMs > CYBER_MAX_QUARANTINE_DURATION_MS) {
+  if (!permanent && (!Number.isFinite(durationMs) || durationMs < 60 * 1000 || durationMs > CYBER_MAX_QUARANTINE_DURATION_MS)) {
     return { ok: false, error: "Durée invalide pour la quarantaine." };
   }
 
@@ -3743,14 +3756,15 @@ async function applyCyberQuarantine(guild, targetId, adminId, options = {}) {
     userId: targetId,
     roles: storedRoles,
     reason: sanitizeCyberReason(options.reason, "Quarantaine administrateur"),
+    permanent,
     createdAt: Date.now(),
-    expiresAt: Date.now() + durationMs,
+    expiresAt: permanent ? null : Date.now() + durationMs,
     active: true,
     releasedAt: null,
     releasedBy: null
   };
   saveData();
-  return { ok: true, roleName: quarantineRole.name, expiresAt: Date.now() + durationMs };
+  return { ok: true, roleName: quarantineRole.name, expiresAt: permanent ? null : Date.now() + durationMs, permanent };
 }
 
 async function releaseCyberQuarantine(guild, targetId, adminId, reason = "Quarantaine levée") {
@@ -3973,7 +3987,22 @@ async function processCyberSecurityTimers() {
   let dirty = false;
 
   for (const [key, entry] of Object.entries(cyberSecurityState.silences || {})) {
-    if (!entry?.active || !entry.expiresAt || entry.expiresAt > now) continue;
+    if (!entry?.active || !entry.expiresAt) continue;
+    if (entry.permanent) {
+      // Silence « pour toujours » : Discord limite un timeout à 28 jours, on le renouvelle avant la fin.
+      if (entry.expiresAt - now > 24 * 60 * 60 * 1000) continue;
+      const guild = zodiClient.guilds.cache.get(entry.guildId) || await zodiClient.guilds.fetch(entry.guildId).catch(() => null);
+      if (!guild) continue;
+      const member = await guild.members.fetch(entry.userId).catch(() => null);
+      if (!member) continue;
+      try {
+        await member.timeout(CYBER_MAX_SILENCE_DURATION_MS, `Cybersécurité: silence permanent renouvelé - ${entry.reason || "sanction permanente"}`);
+        entry.expiresAt = now + CYBER_MAX_SILENCE_DURATION_MS;
+        dirty = true;
+      } catch (e) {}
+      continue;
+    }
+    if (entry.expiresAt > now) continue;
     const guild = zodiClient.guilds.cache.get(entry.guildId) || await zodiClient.guilds.fetch(entry.guildId).catch(() => null);
     if (guild) {
       await releaseCyberSilence(guild, entry.userId, "system", "Fin automatique de la réduction en silence").catch(() => {});
@@ -5086,13 +5115,13 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
   let targetLine = "Sélectionne un utilisateur puis choisis une action.";
   if (hasTarget) {
     const silenceLine = silenceActive
-      ? `🔇 Silence actif: ${formatCyberUntilLabel(silenceEntry.expiresAt)}.`
+      ? `🔇 Silence actif: ${formatCyberUntilLabel(silenceEntry.permanent ? null : silenceEntry.expiresAt)}.`
       : "✅ Aucun silence actif.";
     const banLine = banActive
-      ? `⛔ Ban actif: ${banEntry.type === "ip" ? "Ban IP simulé" : "Ban"} (${formatCyberUntilLabel(banEntry.expiresAt)}).`
+      ? `⛔ Ban actif: ${banEntry.type === "ip" ? "Ban IP simulé" : "Ban"} (${formatCyberUntilLabel(banEntry.permanent ? null : banEntry.expiresAt)}).`
       : "✅ Aucun ban actif.";
     const quarantineLine = quarantineActive
-      ? `🧱 Quarantaine active: ${formatCyberUntilLabel(quarantineEntry.expiresAt)}.`
+      ? `🧱 Quarantaine active: ${formatCyberUntilLabel(quarantineEntry.permanent ? null : quarantineEntry.expiresAt)}.`
       : "✅ Aucune quarantaine active.";
     targetLine = `Cible actuelle: <@${targetId}>.\n${silenceLine}\n${banLine}\n${quarantineLine}`;
   }
@@ -7102,10 +7131,10 @@ async function handleZodiComponentInteraction(interaction) {
       .setTitle(isTempBan ? "Ban temporaire" : "Réduire en silence");
     const durationInput = new TextInputBuilder()
       .setCustomId(isTempBan ? "cyber_ban_duration" : "cyber_silence_duration")
-      .setLabel("Durée (ex: 30m, 12h, 7j, 1mo)")
+      .setLabel("Nombre de jours (ou « pour toujours »)")
       .setStyle(TextInputStyle.Short)
       .setRequired(true)
-      .setPlaceholder("Exemple: 7j");
+      .setPlaceholder("Ex. : 7 (ou « pour toujours »)");
     const reasonInput = new TextInputBuilder()
       .setCustomId(isTempBan ? "cyber_ban_reason" : "cyber_silence_reason")
       .setLabel("Raison")
@@ -7222,10 +7251,10 @@ async function handleZodiComponentInteraction(interaction) {
       .setTitle("Mise en quarantaine");
     const durationInput = new TextInputBuilder()
       .setCustomId("cyber_quarantine_duration")
-      .setLabel("Durée (ex: 30m, 12h, 7j, 1mo)")
+      .setLabel("Nombre de jours (ou « pour toujours »)")
       .setStyle(TextInputStyle.Short)
       .setRequired(true)
-      .setPlaceholder("Exemple: 7j");
+      .setPlaceholder("Ex. : 7 (ou « pour toujours »)");
     const reasonInput = new TextInputBuilder()
       .setCustomId("cyber_quarantine_reason")
       .setLabel("Raison")
@@ -11744,13 +11773,14 @@ async function handleZodiModalInteraction(modalInteraction) {
       const durationFieldId = isTempBan ? "cyber_ban_duration" : "cyber_silence_duration";
       const reasonFieldId = isTempBan ? "cyber_ban_reason" : "cyber_silence_reason";
       const durationRaw = modalInteraction.fields.getTextInputValue(durationFieldId);
-      const durationMs = parseCyberDurationMs(durationRaw);
+      const forever = isCyberForeverInput(durationRaw);
+      const durationMs = forever ? 0 : parseCyberDurationMs(durationRaw);
       const maxDuration = isTempBan ? CYBER_MAX_BAN_DURATION_MS : CYBER_MAX_SILENCE_DURATION_MS;
-      if (!durationMs || durationMs < 60 * 1000 || durationMs > maxDuration) {
+      if (!forever && (!durationMs || durationMs < 60 * 1000 || durationMs > maxDuration)) {
         return modalInteraction.reply({
           content: isTempBan
-            ? "❌ Durée invalide. Utilise par exemple: 30m, 12h, 7j ou 1mo (maximum 365 jours)."
-            : "❌ Durée invalide. Utilise par exemple: 30m, 12h, 7j ou 1mo (maximum 28 jours).",
+            ? "❌ Durée invalide. Écris un nombre de jours (ex. : 7) ou « pour toujours » (maximum 365 jours)."
+            : "❌ Durée invalide. Écris un nombre de jours entre 1 et 28 (ex. : 7) ou « pour toujours ».",
           ephemeral: true
         });
       }
@@ -11761,43 +11791,53 @@ async function handleZodiModalInteraction(modalInteraction) {
       if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
 
       if (isTempBan) {
-        await applyCyberBan(guild, targetId, adminId, { type: "ban", reason, durationMs });
+        await applyCyberBan(guild, targetId, adminId, { type: "ban", reason, durationMs: forever ? 0 : durationMs });
+        const durationLabel = forever ? "pour toujours" : formatShortDuration(durationMs);
         const view = buildAdminCybersecurityView(
           targetId,
-          `⏳ Ban temporaire appliqué (${formatShortDuration(durationMs)}).`,
+          forever ? "⛔ Ban définitif appliqué." : `⏳ Ban temporaire appliqué (${durationLabel}).`,
           guild.id
         );
         try {
           await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
         } catch (e) {}
         await modalInteraction.reply({
-          content: `✅ <@${targetId}> est banni temporairement pendant ${formatShortDuration(durationMs)}.`,
+          content: forever
+            ? `✅ <@${targetId}> est banni pour toujours.`
+            : `✅ <@${targetId}> est banni temporairement pendant ${durationLabel}.`,
           ephemeral: true
         });
         try {
-          await modalInteraction.channel.send(`⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${formatShortDuration(durationMs)}.`);
+          await modalInteraction.channel.send(forever
+            ? `⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> pour toujours.`
+            : `⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${durationLabel}.`);
         } catch (e) {}
         return;
       }
 
-      const result = await applyCyberSilence(guild, targetId, adminId, { reason, durationMs });
+      const result = await applyCyberSilence(guild, targetId, adminId, { reason, durationMs: forever ? 0 : durationMs, permanent: forever });
       if (!result.ok) {
         return modalInteraction.reply({ content: `❌ ${result.error}`, ephemeral: true });
       }
+      const silenceLabel = forever ? "pour toujours" : formatShortDuration(durationMs);
       const view = buildAdminCybersecurityView(
         targetId,
-        `✅ Réduction en silence appliquée (${formatShortDuration(durationMs)}).`,
+        forever ? "🔇 Réduction en silence appliquée pour toujours." : `✅ Réduction en silence appliquée (${silenceLabel}).`,
         guild.id
       );
       try {
         await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
       } catch (e) {}
       await modalInteraction.reply({
-        content: `✅ <@${targetId}> est réduit en silence pendant ${formatShortDuration(durationMs)}.`,
+        content: forever
+          ? `✅ <@${targetId}> est réduit en silence pour toujours.`
+          : `✅ <@${targetId}> est réduit en silence pendant ${silenceLabel}.`,
         ephemeral: true
       });
       try {
-        await modalInteraction.channel.send(`🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pendant ${formatShortDuration(durationMs)}.`);
+        await modalInteraction.channel.send(forever
+          ? `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pour toujours.`
+          : `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pendant ${silenceLabel}.`);
       } catch (e) {}
       return;
     } catch (e) {
@@ -11819,9 +11859,10 @@ async function handleZodiModalInteraction(modalInteraction) {
       }
 
       const durationRaw = modalInteraction.fields.getTextInputValue("cyber_quarantine_duration");
-      const durationMs = parseCyberDurationMs(durationRaw);
-      if (!durationMs || durationMs < 60 * 1000 || durationMs > CYBER_MAX_QUARANTINE_DURATION_MS) {
-        return modalInteraction.reply({ content: "❌ Durée invalide. Utilise par exemple: 30m, 12h, 7j ou 1mo.", ephemeral: true });
+      const forever = isCyberForeverInput(durationRaw);
+      const durationMs = forever ? 0 : parseCyberDurationMs(durationRaw);
+      if (!forever && (!durationMs || durationMs < 60 * 1000 || durationMs > CYBER_MAX_QUARANTINE_DURATION_MS)) {
+        return modalInteraction.reply({ content: "❌ Durée invalide. Écris un nombre de jours (ex. : 7) ou « pour toujours » (maximum 365 jours).", ephemeral: true });
       }
       const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_quarantine_reason");
       const reason = sanitizeCyberReason(reasonRaw, "Quarantaine administrateur");
@@ -11829,25 +11870,32 @@ async function handleZodiModalInteraction(modalInteraction) {
       const guild = await resolveInteractionGuild(modalInteraction);
       if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
 
-      const result = await applyCyberQuarantine(guild, targetId, adminId, { reason, durationMs });
+      const result = await applyCyberQuarantine(guild, targetId, adminId, { reason, durationMs: forever ? 0 : durationMs, permanent: forever });
       if (!result.ok) {
         return modalInteraction.reply({ content: `❌ ${result.error}`, ephemeral: true });
       }
 
+      const quarantineLabel = forever ? "pour toujours" : formatShortDuration(durationMs);
       const view = buildAdminCybersecurityView(
         targetId,
-        `🧱 <@${targetId}> est en quarantaine pour ${formatShortDuration(durationMs)}. Les rôles seront restaurés à la levée.`,
+        forever
+          ? `🧱 <@${targetId}> est en quarantaine pour toujours. Les rôles seront restaurés à la levée.`
+          : `🧱 <@${targetId}> est en quarantaine pour ${quarantineLabel}. Les rôles seront restaurés à la levée.`,
         guild.id
       );
       try {
         await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
       } catch (e) {}
       await modalInteraction.reply({
-        content: `✅ <@${targetId}> est en quarantaine pendant ${formatShortDuration(durationMs)}.`,
+        content: forever
+          ? `✅ <@${targetId}> est en quarantaine pour toujours.`
+          : `✅ <@${targetId}> est en quarantaine pendant ${quarantineLabel}.`,
         ephemeral: true
       });
       try {
-        await modalInteraction.channel.send(`🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pendant ${formatShortDuration(durationMs)}.`);
+        await modalInteraction.channel.send(forever
+          ? `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pour toujours.`
+          : `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pendant ${quarantineLabel}.`);
       } catch (e) {}
       return;
     } catch (e) {
