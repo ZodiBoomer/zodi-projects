@@ -1,0 +1,34 @@
+name: tmp-cyber-reason
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Telecharger et verifier
+        run: |
+          set -e
+          PAGE="https://tmpfiles.org/wXAtpsJnnWgC/index.js"
+          LINK=$(curl -fsSL "$PAGE" | grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' | head -1)
+          test -n "$LINK"
+          curl -fsSL -o /tmp/index.js "$LINK"
+          echo "7468b19f5c5860542b93f93d9ac1cdaff752755aa43b6b5a09b52bed9656cc58  /tmp/index.js" > /tmp/sum
+          sha256sum -c /tmp/sum
+          node --check /tmp/index.js
+      - name: Pousser la branche
+        run: |
+          set -e
+          git config user.name "ZodiBot"
+          git config user.email "zodi@users.noreply.github.com"
+          git checkout -B fix/raison-obligatoire-cyber origin/main
+          git rm -f .github/workflows/tmp-cyber-reason.yml
+          cp /tmp/index.js discord-bot/index.js
+          git add discord-bot/index.js
+          git commit -m "fix(discord): raison obligatoire pour chaque action cyber"
+          git push origin fix/raison-obligatoire-cyber
