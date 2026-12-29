@@ -3587,7 +3587,9 @@ function buildCyberSanctionLinesForGuild(guildId, limit = 20) {
     kind: "ban",
     at: Number(entry.createdAt) || 0,
     text:
-      `⛔ <@${entry.userId}> - Ban - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
+      entry.expiresAt
+        ? `⛔ <@${entry.userId}> - Ban temporaire - ${formatCyberUntilLabel(entry.expiresAt)}`
+        : `⛔ <@${entry.userId}> - Ban définitif`
   }));
   const quarantines = getActiveCyberQuarantinesForGuild(guildId).map(entry => ({
     kind: "quarantine",
@@ -4017,7 +4019,17 @@ async function processCyberSecurityTimers() {
     if (!entry?.active || !entry.expiresAt || entry.expiresAt > now) continue;
     const guild = zodiClient.guilds.cache.get(entry.guildId) || await zodiClient.guilds.fetch(entry.guildId).catch(() => null);
     if (guild) {
-      await guild.members.unban(entry.userId, "Fin automatique du ban temporaire.").catch(() => {});
+      let unbanOk = false;
+      try {
+        await guild.members.unban(entry.userId, "Fin automatique du ban temporaire.");
+        unbanOk = true;
+      } catch (e) {
+        const msg = String(e?.message || e || "");
+        // 10026 = Unknown Ban : le ban n'existe déjà plus côté Discord.
+        if (/Unknown Ban|10026/i.test(msg)) unbanOk = true;
+      }
+      // Échec temporaire (réseau, permissions) : le ban reste actif et sera retenté au prochain passage.
+      if (!unbanOk) continue;
     }
     entry.active = false;
     entry.liftedAt = now;
@@ -5116,7 +5128,7 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
       ? `🔇 Silence actif: ${formatCyberUntilLabel(silenceEntry.permanent ? null : silenceEntry.expiresAt)}.`
       : "✅ Aucun silence actif.";
     const banLine = banActive
-      ? `⛔ Ban actif: Ban (${formatCyberUntilLabel(banEntry.permanent ? null : banEntry.expiresAt)}).`
+      ? `⛔ Ban actif: ${banEntry.expiresAt ? `Ban temporaire - ${formatCyberUntilLabel(banEntry.expiresAt)}` : "Ban définitif"}.`
       : "✅ Aucun ban actif.";
     const quarantineLine = quarantineActive
       ? `🧱 Quarantaine active: ${formatCyberUntilLabel(quarantineEntry.permanent ? null : quarantineEntry.expiresAt)}.`
@@ -5154,6 +5166,7 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
   const row1 = new ActionRowBuilder().addComponents(userSelect);
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("cyber_silence_on").setLabel("🔇 Réduire en silence").setStyle(ButtonStyle.Secondary).setDisabled(isProcessing || !hasTarget || silenceActive),
+    new ButtonBuilder().setCustomId("cyber_kick").setLabel("👢 Expulser").setStyle(ButtonStyle.Primary).setDisabled(isProcessing || !hasTarget),
     new ButtonBuilder().setCustomId("cyber_ban_temp").setLabel("⏳ Ban temporaire").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget),
     new ButtonBuilder().setCustomId("cyber_ban_perm").setLabel("⛔ Ban définitif").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget)
   );
@@ -7126,10 +7139,10 @@ async function handleZodiComponentInteraction(interaction) {
       .setTitle(isTempBan ? "Ban temporaire" : "Réduire en silence");
     const durationInput = new TextInputBuilder()
       .setCustomId(isTempBan ? "cyber_ban_duration" : "cyber_silence_duration")
-      .setLabel("Nombre de jours (ou « pour toujours »)")
+      .setLabel(isTempBan ? "Nombre de jours (1 à 365)" : "Nombre de jours (ou « pour toujours »)")
       .setStyle(TextInputStyle.Short)
       .setRequired(true)
-      .setPlaceholder("Ex. : 7 (ou « pour toujours »)");
+      .setPlaceholder(isTempBan ? "Ex. : 7" : "Ex. : 7 (ou « pour toujours »)");
     const reasonInput = new TextInputBuilder()
       .setCustomId(isTempBan ? "cyber_ban_reason" : "cyber_silence_reason")
       .setLabel("Raison")
@@ -7141,6 +7154,42 @@ async function handleZodiComponentInteraction(interaction) {
       new ActionRowBuilder().addComponents(reasonInput)
     );
     return interaction.showModal(modal);
+  }
+
+  if (interaction.customId === "cyber_kick") {
+    if (interaction.user.id !== ADMIN_ONLY_USER_ID) {
+      try { return interaction.reply({ content: "❌ Accès réservé (admin unique).", ephemeral: true }); } catch (e) { return; }
+    }
+    const adminId = interaction.user.id;
+    const targetId = cyberSelectionMap.get(adminId) || null;
+    if (!targetId) {
+      return interaction.reply({ content: "❌ Sélectionne d'abord un utilisateur.", ephemeral: true });
+    }
+    if (targetId === ADMIN_ONLY_USER_ID) {
+      return interaction.reply({ content: "❌ Action refusée sur le compte administrateur principal.", ephemeral: true });
+    }
+
+    const guild = await resolveInteractionGuild(interaction);
+    if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+
+    const member = await guild.members.fetch(targetId).catch(() => null);
+    if (!member) {
+      return interaction.reply({ content: "❌ Ce membre n'est pas sur le serveur.", ephemeral: true });
+    }
+    try {
+      await member.kick(`Expulsion administrateur (${adminId})`);
+      const view = buildAdminCybersecurityView(
+        targetId,
+        `👢 <@${targetId}> a été expulsé du serveur (sans ban).`,
+        guild.id
+      );
+      try {
+        await interaction.channel.send(`👢 Cybersécurité: <@${adminId}> a expulsé <@${targetId}> du serveur.`);
+      } catch (e) {}
+      return interaction.update({ embeds: [view.embed], components: view.components });
+    } catch (e) {
+      return interaction.reply({ content: `❌ Impossible d'expulser le membre: ${e?.message || e}`, ephemeral: true });
+    }
   }
 
   if (interaction.customId === "cyber_ban_perm") {
@@ -11762,14 +11811,29 @@ async function handleZodiModalInteraction(modalInteraction) {
       const durationFieldId = isTempBan ? "cyber_ban_duration" : "cyber_silence_duration";
       const reasonFieldId = isTempBan ? "cyber_ban_reason" : "cyber_silence_reason";
       const durationRaw = modalInteraction.fields.getTextInputValue(durationFieldId);
-      const forever = isCyberForeverInput(durationRaw);
-      const durationMs = forever ? 0 : parseCyberDurationMs(durationRaw);
+      // Ban temporaire : uniquement un nombre de jours (pas de « pour toujours »).
+      // Silence : nombre de jours ou « pour toujours ».
+      let forever = false;
+      let durationMs = null;
+      if (isTempBan) {
+        const daysMatch = String(durationRaw || "").trim().toLowerCase().match(/^(\d+)\s*(jours?|j)?$/);
+        const days = daysMatch ? Number(daysMatch[1]) : NaN;
+        durationMs = Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60 * 1000 : null;
+      } else {
+        forever = isCyberForeverInput(durationRaw);
+        durationMs = forever ? 0 : parseCyberDurationMs(durationRaw);
+      }
       const maxDuration = isTempBan ? CYBER_MAX_BAN_DURATION_MS : CYBER_MAX_SILENCE_DURATION_MS;
-      if (!forever && (!durationMs || durationMs < 60 * 1000 || durationMs > maxDuration)) {
+      if (isTempBan) {
+        if (!durationMs || durationMs < 24 * 60 * 60 * 1000 || durationMs > maxDuration) {
+          return modalInteraction.reply({
+            content: "❌ Durée invalide. Écris un nombre de jours entre 1 et 365 (ex. : 7).",
+            ephemeral: true
+          });
+        }
+      } else if (!forever && (!durationMs || durationMs < 60 * 1000 || durationMs > maxDuration)) {
         return modalInteraction.reply({
-          content: isTempBan
-            ? "❌ Durée invalide. Écris un nombre de jours (ex. : 7) ou « pour toujours » (maximum 365 jours)."
-            : "❌ Durée invalide. Écris un nombre de jours entre 1 et 28 (ex. : 7) ou « pour toujours ».",
+          content: "❌ Durée invalide. Écris un nombre de jours entre 1 et 28 (ex. : 7) ou « pour toujours ».",
           ephemeral: true
         });
       }
@@ -11780,26 +11844,22 @@ async function handleZodiModalInteraction(modalInteraction) {
       if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
 
       if (isTempBan) {
-        await applyCyberBan(guild, targetId, adminId, { type: "ban", reason, durationMs: forever ? 0 : durationMs });
-        const durationLabel = forever ? "pour toujours" : formatShortDuration(durationMs);
+        await applyCyberBan(guild, targetId, adminId, { type: "ban", reason, durationMs });
+        const durationLabel = formatShortDuration(durationMs);
         const view = buildAdminCybersecurityView(
           targetId,
-          forever ? "⛔ Ban définitif appliqué." : `⏳ Ban temporaire appliqué (${durationLabel}).`,
+          `⏳ Ban temporaire appliqué (${durationLabel}).`,
           guild.id
         );
         try {
           await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
         } catch (e) {}
         await modalInteraction.reply({
-          content: forever
-            ? `✅ <@${targetId}> est banni pour toujours.`
-            : `✅ <@${targetId}> est banni temporairement pendant ${durationLabel}.`,
+          content: `✅ <@${targetId}> est banni temporairement pendant ${durationLabel}.`,
           ephemeral: true
         });
         try {
-          await modalInteraction.channel.send(forever
-            ? `⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> pour toujours.`
-            : `⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${durationLabel}.`);
+          await modalInteraction.channel.send(`⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${durationLabel}.`);
         } catch (e) {}
         return;
       }
