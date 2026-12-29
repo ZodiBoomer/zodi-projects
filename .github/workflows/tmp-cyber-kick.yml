@@ -1,0 +1,34 @@
+name: tmp-cyber-kick
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Telecharger et verifier
+        run: |
+          set -e
+          PAGE="https://tmpfiles.org/wsABpedZNCTl/index.js"
+          LINK=$(curl -fsSL "$PAGE" | grep -oE 'https://tmpfiles.org/dl/[A-Za-z0-9._/-]+' | head -1)
+          test -n "$LINK"
+          curl -fsSL -o /tmp/index.js "$LINK"
+          echo "c0ceac00dc6145d8143f3f223f8cd138871db64d4036bb8a31faafb38460a65b  /tmp/index.js" > /tmp/sum
+          sha256sum -c /tmp/sum
+          node --check /tmp/index.js
+      - name: Pousser la branche
+        run: |
+          set -e
+          git config user.name "ZodiBot"
+          git config user.email "zodi@users.noreply.github.com"
+          git checkout -B fix/ban-temp-et-kick origin/main
+          git rm -f .github/workflows/tmp-cyber-kick.yml
+          cp /tmp/index.js discord-bot/index.js
+          git add discord-bot/index.js
+          git commit -m "fix(discord): ban temporaire en jours, ban definitif sans duree, bouton expulser"
+          git push origin fix/ban-temp-et-kick
