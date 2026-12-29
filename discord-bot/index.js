@@ -1282,7 +1282,7 @@ function normalizeCyberSecurityState(rawState) {
     out.bans[key] = {
       guildId,
       userId,
-      type: entry.type === "ip" ? "ip" : "ban",
+      type: "ban",
       reason: String(entry.reason || "Aucune raison fournie.").slice(0, 300),
       createdAt: Number(entry.createdAt) || Date.now(),
       expiresAt: entry.expiresAt ? Number(entry.expiresAt) : null,
@@ -3587,7 +3587,7 @@ function buildCyberSanctionLinesForGuild(guildId, limit = 20) {
     kind: "ban",
     at: Number(entry.createdAt) || 0,
     text:
-      `⛔ <@${entry.userId}> - ${entry.type === "ip" ? "Ban IP simulé" : "Ban"} - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
+      `⛔ <@${entry.userId}> - Ban - ${formatCyberUntilLabel(entry.permanent ? null : entry.expiresAt)}`
   }));
   const quarantines = getActiveCyberQuarantinesForGuild(guildId).map(entry => ({
     kind: "quarantine",
@@ -3939,18 +3939,16 @@ async function releaseCyberWarningAlert(guild, adminId) {
 }
 
 async function applyCyberBan(guild, targetId, adminId, options = {}) {
-  const type = options.type === "ip" ? "ip" : "ban";
-  const reason = sanitizeCyberReason(options.reason, type === "ip" ? "Ban IP simulé" : "Ban administrateur");
+  const reason = sanitizeCyberReason(options.reason, "Ban administrateur");
   const durationMs = Number(options.durationMs || 0);
   const expiresAt = Number.isFinite(durationMs) && durationMs > 0 ? Date.now() + durationMs : null;
-  const apiReason = type === "ip" ? `Ban IP simulé: ${reason}` : reason;
 
-  await guild.members.ban(targetId, { reason: apiReason, deleteMessageSeconds: 0 });
+  await guild.members.ban(targetId, { reason, deleteMessageSeconds: 0 });
   const key = getCyberEntryKey(guild.id, targetId);
   cyberSecurityState.bans[key] = {
     guildId: guild.id,
     userId: targetId,
-    type,
+    type: "ban",
     reason,
     createdAt: Date.now(),
     expiresAt,
@@ -5118,7 +5116,7 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
       ? `🔇 Silence actif: ${formatCyberUntilLabel(silenceEntry.permanent ? null : silenceEntry.expiresAt)}.`
       : "✅ Aucun silence actif.";
     const banLine = banActive
-      ? `⛔ Ban actif: ${banEntry.type === "ip" ? "Ban IP simulé" : "Ban"} (${formatCyberUntilLabel(banEntry.permanent ? null : banEntry.expiresAt)}).`
+      ? `⛔ Ban actif: Ban (${formatCyberUntilLabel(banEntry.permanent ? null : banEntry.expiresAt)}).`
       : "✅ Aucun ban actif.";
     const quarantineLine = quarantineActive
       ? `🧱 Quarantaine active: ${formatCyberUntilLabel(quarantineEntry.permanent ? null : quarantineEntry.expiresAt)}.`
@@ -5138,7 +5136,6 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
       `${targetLine}\n` +
       `${alertLine}\n` +
       `${processingLine ? `${processingLine}\n` : ""}` +
-      "⚠️ Ban IP: Discord ne fournit pas d'IP. Cette option applique un ban classique avec suivi renforcé." +
       (statusText ? `\n${statusText}` : "")
     )
     .addFields(
@@ -5158,8 +5155,7 @@ function buildAdminCybersecurityView(targetId = null, statusText = null, guildId
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("cyber_silence_on").setLabel("🔇 Réduire en silence").setStyle(ButtonStyle.Secondary).setDisabled(isProcessing || !hasTarget || silenceActive),
     new ButtonBuilder().setCustomId("cyber_ban_temp").setLabel("⏳ Ban temporaire").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget),
-    new ButtonBuilder().setCustomId("cyber_ban_perm").setLabel("⛔ Ban définitif").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget),
-    new ButtonBuilder().setCustomId("cyber_ban_ip").setLabel("🌐 Ban IP").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget)
+    new ButtonBuilder().setCustomId("cyber_ban_perm").setLabel("⛔ Ban définitif").setStyle(ButtonStyle.Danger).setDisabled(isProcessing || !hasTarget)
   );
   const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("cyber_quarantine_on").setLabel("🧱 Mise en quarantaine").setStyle(ButtonStyle.Secondary).setDisabled(isProcessing || !hasTarget || quarantineActive),
@@ -6957,7 +6953,6 @@ async function handleZodiComponentInteraction(interaction) {
       ids.has("cyber_ban_temp") ||
       ids.has("cyber_silence_on") ||
       ids.has("cyber_ban_perm") ||
-      ids.has("cyber_ban_ip") ||
       ids.has("cyber_unban_selected") ||
       ids.has("cyber_quarantine_on") ||
       ids.has("cyber_quarantine_off") ||
@@ -7148,7 +7143,7 @@ async function handleZodiComponentInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  if (interaction.customId === "cyber_ban_perm" || interaction.customId === "cyber_ban_ip") {
+  if (interaction.customId === "cyber_ban_perm") {
     if (interaction.user.id !== ADMIN_ONLY_USER_ID) {
       try { return interaction.reply({ content: "❌ Accès réservé (admin unique).", ephemeral: true }); } catch (e) { return; }
     }
@@ -7164,24 +7159,18 @@ async function handleZodiComponentInteraction(interaction) {
     const guild = await resolveInteractionGuild(interaction);
     if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
 
-    const type = interaction.customId === "cyber_ban_ip" ? "ip" : "ban";
     try {
       const result = await applyCyberBan(guild, targetId, adminId, {
-        type,
-        reason: type === "ip" ? "Ban IP simulé (Discord ne fournit pas d'IP)." : "Ban administrateur"
+        reason: "Ban administrateur"
       });
-      const label = type === "ip" ? "🌐 Ban IP simulé" : "⛔ Ban définitif";
+      const label = "⛔ Ban définitif";
       const view = buildAdminCybersecurityView(
         targetId,
         `${label} appliqué à <@${targetId}>.${result.expiresAt ? ` Durée: ${formatCyberUntilLabel(result.expiresAt)}.` : ""}`,
         guild.id
       );
       try {
-        await interaction.channel.send(
-          type === "ip"
-            ? `🌐 Cybersécurité: <@${adminId}> a appliqué un **ban IP simulé** à <@${targetId}>.`
-            : `⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> définitivement.`
-        );
+        await interaction.channel.send(`⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> définitivement.`);
       } catch (e) {}
       return interaction.update({ embeds: [view.embed], components: view.components });
     } catch (e) {
