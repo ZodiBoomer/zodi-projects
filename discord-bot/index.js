@@ -25,6 +25,7 @@ const path = require("path");
 const { exec, spawn } = require("child_process");
 const http = require("http");
 const https = require("https");
+const zodiLogic = require("./features/logic");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -6520,14 +6521,32 @@ function buildJeuxMenuView(userId) {
   return { embed, components: [row1, row2, row3, rowNouveautes, row4] };
 }
 
+function findZodiAnnouncementChannel() {
+  const guilds = zodiClient.guilds?.cache;
+  if (!guilds) return null;
+  const channels = [];
+  for (const guild of guilds.values()) {
+    for (const ch of guild.channels?.cache?.values?.() || []) {
+      if (!ch || typeof ch.send !== "function") continue;
+      if (!ch.isTextBased?.() || ch.isVoiceBased?.() || ch.isThread?.()) continue;
+      channels.push(ch);
+    }
+  }
+  return zodiLogic.pickAnnouncementChannel(channels);
+}
+
 async function sendZodiAnnouncement(text) {
   try {
     if (!zodiClient || !zodiClient.isReady?.()) return false;
-    let channel = null;
-    if (uiBinding && uiBinding.channelId) channel = await zodiClient.channels.fetch(uiBinding.channelId).catch(() => null);
+    // Loterie, tournois et raid vont dans le salon des jeux (ex. « 🎮・Jeux・Zodi・Bot »),
+    // pas dans le salon du menu. Repli : variable d'env, salon de l'UI, puis premier salon texte.
+    let channel = findZodiAnnouncementChannel();
     if (!channel || !channel.isTextBased?.()) {
       const announceId = process.env.ZODI_ANNOUNCE_CHANNEL_ID;
       if (announceId) channel = await zodiClient.channels.fetch(announceId).catch(() => null);
+    }
+    if ((!channel || !channel.isTextBased?.()) && uiBinding && uiBinding.channelId) {
+      channel = await zodiClient.channels.fetch(uiBinding.channelId).catch(() => null);
     }
     if ((!channel || !channel.isTextBased?.()) && zodiClient.guilds?.cache) {
       for (const guild of zodiClient.guilds.cache.values()) {

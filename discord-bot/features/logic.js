@@ -797,8 +797,18 @@ function searchShopCatalog(query) {
   });
 }
 
+// Salon où publier les annonces de jeux (loterie, tournois, raid) : salon texte dont le nom
+// contient « jeux » et « zodi » ou « bot » (ex. « 🎮・Jeux・Zodi・Bot »), sinon le premier
+// salon texte dont le nom contient « jeux ».
+function pickAnnouncementChannel(channels) {
+  const list = Array.isArray(channels) ? channels.filter((c) => c && typeof c.name === "string") : [];
+  const has = (c, re) => re.test(c.name.toLowerCase());
+  return list.find((c) => has(c, /jeux/) && has(c, /zodi|bot/)) || list.find((c) => has(c, /jeux/)) || null;
+}
+
 module.exports = {
   parisParts,
+  pickAnnouncementChannel,
   parisDayKey,
   parisMonthKey,
   parisWeekKey,
