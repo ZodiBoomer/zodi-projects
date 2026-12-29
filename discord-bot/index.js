@@ -4759,6 +4759,12 @@ function isModalTriggerCustomId(customId) {
   if (customId === "cyber_silence_on") return true;
   if (customId === "cyber_quarantine_on") return true;
   if (customId === "cyber_unban_by_id") return true;
+  if (customId === "cyber_ban_perm") return true;
+  if (customId === "cyber_kick") return true;
+  if (customId === "cyber_unban_selected") return true;
+  if (customId === "cyber_quarantine_off") return true;
+  if (customId === "cyber_warning_on") return true;
+  if (customId === "cyber_warning_off") return true;
   if (customId.startsWith("bank_convert_")) return true;
   if (customId.startsWith("merchant_buy_")) return true;
   if (customId.startsWith("shop_buy_reset_")) return true;
@@ -5104,6 +5110,18 @@ function buildAdminDebtView(statusText = null) {
     new ButtonBuilder().setCustomId("back_admin").setLabel("🔙 Retour").setStyle(ButtonStyle.Secondary)
   );
   return { embed, components: [row1, row2] };
+}
+
+function buildCyberReasonModal(customId, title, placeholder = "Explique pourquoi tu fais cette action...") {
+  const modal = new ModalBuilder().setCustomId(customId).setTitle(title);
+  const reasonInput = new TextInputBuilder()
+    .setCustomId("cyber_reason")
+    .setLabel("Raison (obligatoire)")
+    .setStyle(TextInputStyle.Paragraph)
+    .setRequired(true)
+    .setPlaceholder(placeholder);
+  modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+  return modal;
 }
 
 function buildAdminCybersecurityView(targetId = null, statusText = null, guildId = null) {
@@ -7145,10 +7163,10 @@ async function handleZodiComponentInteraction(interaction) {
       .setPlaceholder(isTempBan ? "Ex. : 7" : "Ex. : 7 (ou « pour toujours »)");
     const reasonInput = new TextInputBuilder()
       .setCustomId(isTempBan ? "cyber_ban_reason" : "cyber_silence_reason")
-      .setLabel("Raison")
+      .setLabel("Raison (obligatoire)")
       .setStyle(TextInputStyle.Paragraph)
-      .setRequired(false)
-      .setPlaceholder(isTempBan ? "Raison du ban temporaire" : "Raison de la réduction en silence");
+      .setRequired(true)
+      .setPlaceholder(isTempBan ? "Pourquoi bannis-tu ce membre temporairement ?" : "Pourquoi réduis-tu ce membre en silence ?");
     modal.addComponents(
       new ActionRowBuilder().addComponents(durationInput),
       new ActionRowBuilder().addComponents(reasonInput)
@@ -7168,28 +7186,9 @@ async function handleZodiComponentInteraction(interaction) {
     if (targetId === ADMIN_ONLY_USER_ID) {
       return interaction.reply({ content: "❌ Action refusée sur le compte administrateur principal.", ephemeral: true });
     }
-
-    const guild = await resolveInteractionGuild(interaction);
-    if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
-
-    const member = await guild.members.fetch(targetId).catch(() => null);
-    if (!member) {
-      return interaction.reply({ content: "❌ Ce membre n'est pas sur le serveur.", ephemeral: true });
-    }
-    try {
-      await member.kick(`Expulsion administrateur (${adminId})`);
-      const view = buildAdminCybersecurityView(
-        targetId,
-        `👢 <@${targetId}> a été expulsé du serveur (sans ban).`,
-        guild.id
-      );
-      try {
-        await interaction.channel.send(`👢 Cybersécurité: <@${adminId}> a expulsé <@${targetId}> du serveur.`);
-      } catch (e) {}
-      return interaction.update({ embeds: [view.embed], components: view.components });
-    } catch (e) {
-      return interaction.reply({ content: `❌ Impossible d'expulser le membre: ${e?.message || e}`, ephemeral: true });
-    }
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_kick_${adminId}_${targetId}`, "Expulser le membre", "Pourquoi expulses-tu ce membre ?")
+    );
   }
 
   if (interaction.customId === "cyber_ban_perm") {
@@ -7204,27 +7203,9 @@ async function handleZodiComponentInteraction(interaction) {
     if (targetId === ADMIN_ONLY_USER_ID) {
       return interaction.reply({ content: "❌ Action refusée sur le compte administrateur principal.", ephemeral: true });
     }
-
-    const guild = await resolveInteractionGuild(interaction);
-    if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
-
-    try {
-      const result = await applyCyberBan(guild, targetId, adminId, {
-        reason: "Ban administrateur"
-      });
-      const label = "⛔ Ban définitif";
-      const view = buildAdminCybersecurityView(
-        targetId,
-        `${label} appliqué à <@${targetId}>.${result.expiresAt ? ` Durée: ${formatCyberUntilLabel(result.expiresAt)}.` : ""}`,
-        guild.id
-      );
-      try {
-        await interaction.channel.send(`⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> définitivement.`);
-      } catch (e) {}
-      return interaction.update({ embeds: [view.embed], components: view.components });
-    } catch (e) {
-      return interaction.reply({ content: `❌ Impossible d'appliquer le ban: ${e?.message || e}`, ephemeral: true });
-    }
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_banperm_${adminId}_${targetId}`, "Ban définitif", "Pourquoi bannis-tu ce membre définitivement ?")
+    );
   }
 
   if (interaction.customId === "cyber_unban_selected") {
@@ -7236,35 +7217,19 @@ async function handleZodiComponentInteraction(interaction) {
     if (!targetId) {
       return interaction.reply({ content: "❌ Sélectionne d'abord un utilisateur.", ephemeral: true });
     }
-
     const guild = await resolveInteractionGuild(interaction);
     if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
-
-    const messages = [];
-    const silenceEntry = getCyberSilenceEntry(guild.id, targetId);
-    const banEntry = getCyberBanEntry(guild.id, targetId);
-    const quarantineEntry = getCyberQuarantineEntry(guild.id, targetId);
-    if (silenceEntry?.active) {
-      const silenceResult = await releaseCyberSilence(guild, targetId, adminId, "Réduction en silence retirée par admin");
-      messages.push(silenceResult.ok ? "silence retiré" : "échec retrait silence");
-    }
-    if (banEntry?.active) {
-      const unbanResult = await releaseCyberBan(guild, targetId, adminId, "Sanction retirée par admin");
-      messages.push(unbanResult.ok ? "ban retiré" : "échec retrait ban");
-    }
-    if (quarantineEntry?.active) {
-      const released = await releaseCyberQuarantine(guild, targetId, adminId, "Quarantaine retirée par admin");
-      messages.push(released.ok ? "quarantaine retirée" : "échec retrait quarantaine");
-    }
-    if (!messages.length) {
+    const hasActive = Boolean(
+      getCyberBanEntry(guild.id, targetId)?.active ||
+      getCyberSilenceEntry(guild.id, targetId)?.active ||
+      getCyberQuarantineEntry(guild.id, targetId)?.active
+    );
+    if (!hasActive) {
       return interaction.reply({ content: "ℹ️ Aucune sanction active sur cette cible.", ephemeral: true });
     }
-
-    const view = buildAdminCybersecurityView(targetId, `✅ ${messages.join(" / ")}.`, guild.id);
-    try {
-      await interaction.channel.send(`🔓 Cybersécurité: <@${adminId}> a retiré les sanctions de <@${targetId}> (${messages.join(", ")}).`);
-    } catch (e) {}
-    return interaction.update({ embeds: [view.embed], components: view.components });
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_release_${adminId}_${targetId}`, "Retirer les sanctions", "Pourquoi retires-tu les sanctions ?")
+    );
   }
 
   if (interaction.customId === "cyber_unban_by_id") {
@@ -7295,10 +7260,10 @@ async function handleZodiComponentInteraction(interaction) {
       .setPlaceholder("Ex. : 7 (ou « pour toujours »)");
     const reasonInput = new TextInputBuilder()
       .setCustomId("cyber_quarantine_reason")
-      .setLabel("Raison")
+      .setLabel("Raison (obligatoire)")
       .setStyle(TextInputStyle.Paragraph)
-      .setRequired(false)
-      .setPlaceholder("Raison de la mise en quarantaine");
+      .setRequired(true)
+      .setPlaceholder("Pourquoi mets-tu ce membre en quarantaine ?");
     modal.addComponents(
       new ActionRowBuilder().addComponents(durationInput),
       new ActionRowBuilder().addComponents(reasonInput)
@@ -7315,18 +7280,9 @@ async function handleZodiComponentInteraction(interaction) {
     if (!targetId) {
       return interaction.reply({ content: "❌ Sélectionne d'abord un utilisateur.", ephemeral: true });
     }
-    const guild = await resolveInteractionGuild(interaction);
-    if (!guild) return interaction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
-
-    const result = await releaseCyberQuarantine(guild, targetId, adminId, "Quarantaine retirée par admin");
-    if (!result.ok) {
-      return interaction.reply({ content: `❌ ${result.error}`, ephemeral: true });
-    }
-    const view = buildAdminCybersecurityView(targetId, result.note ? `✅ ${result.note}` : "✅ Quarantaine retirée et rôles restaurés.", guild.id);
-    try {
-      await interaction.channel.send(`🟢 Cybersécurité: <@${adminId}> a retiré la quarantaine de <@${targetId}>.`);
-    } catch (e) {}
-    return interaction.update({ embeds: [view.embed], components: view.components });
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_unquar_${adminId}_${targetId}`, "Retirer la quarantaine", "Pourquoi retires-tu la quarantaine ?")
+    );
   }
 
   if (interaction.customId === "cyber_warning_on") {
@@ -7339,57 +7295,10 @@ async function handleZodiComponentInteraction(interaction) {
     if (alreadyProcessing) {
       return interaction.reply({ content: getCyberAlertProcessingLabel(alreadyProcessing), ephemeral: true });
     }
-
     const adminId = interaction.user.id;
-    const targetId = cyberSelectionMap.get(adminId) || null;
-    setCyberAlertProcessingState(guild.id, "warning_on", adminId);
-    const processingView = buildAdminCybersecurityView(
-      targetId,
-      "⏳ Warning lancé. Le bouton reste bloqué jusqu'à la fin de l'application des rôles.",
-      guild.id
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_warn_${adminId}`, "Warning global", "Pourquoi lances-tu le warning global ?")
     );
-    try {
-      await interaction.update({ embeds: [processingView.embed], components: processingView.components });
-    } catch (e) {
-      clearCyberAlertProcessingState(guild.id);
-      try { return interaction.reply({ content: "❌ Impossible de verrouiller le menu cybersécurité.", ephemeral: true }); } catch (e2) { return; }
-    }
-
-    let statusText = null;
-    let followUpText = null;
-    let announceText = null;
-    try {
-      const result = await applyCyberWarningAlert(guild, adminId);
-      if (!result.ok) {
-        statusText = `❌ ${result.error}`;
-        followUpText = `❌ ${result.error}`;
-      } else {
-        statusText =
-          `🌋 Warning activé. ${result.affectedCount} membre(s) mis en quarantaine.` +
-          ` ${result.skippedExistingCount} déjà en quarantaine conservé(s).` +
-          ` ${result.skippedHierarchyCount} non gérable(s).` +
-          ` ${result.skippedSafetyCount} compte(s) protégé(s) ignoré(s).` +
-          (result.failedCount ? ` ${result.failedCount} échec(s).` : "");
-        announceText = `🌋 Cybersécurité: <@${adminId}> a déclenché le warning global du serveur.`;
-      }
-    } catch (e) {
-      statusText = `❌ Erreur pendant le warning global: ${e?.message || e}`;
-      followUpText = statusText;
-    } finally {
-      clearCyberAlertProcessingState(guild.id);
-    }
-
-    const finalView = buildAdminCybersecurityView(targetId, statusText, guild.id);
-    try {
-      await interaction.message.edit({ embeds: [finalView.embed], components: finalView.components });
-    } catch (e) {}
-    if (announceText) {
-      try { await interaction.channel.send(announceText); } catch (e) {}
-    }
-    if (followUpText) {
-      try { await interaction.followUp({ content: followUpText, ephemeral: true }); } catch (e) {}
-    }
-    return;
   }
 
   if (interaction.customId === "cyber_warning_off") {
@@ -7402,56 +7311,10 @@ async function handleZodiComponentInteraction(interaction) {
     if (alreadyProcessing) {
       return interaction.reply({ content: getCyberAlertProcessingLabel(alreadyProcessing), ephemeral: true });
     }
-
     const adminId = interaction.user.id;
-    const targetId = cyberSelectionMap.get(adminId) || null;
-    setCyberAlertProcessingState(guild.id, "warning_off", adminId);
-    const processingView = buildAdminCybersecurityView(
-      targetId,
-      "⏳ Fin d'alerte lancée. Le bouton reste bloqué jusqu'à la restauration complète des rôles.",
-      guild.id
+    return interaction.showModal(
+      buildCyberReasonModal(`cyber_modal_unwarn_${adminId}`, "Fin d'alerte", "Pourquoi mets-tu fin au warning global ?")
     );
-    try {
-      await interaction.update({ embeds: [processingView.embed], components: processingView.components });
-    } catch (e) {
-      clearCyberAlertProcessingState(guild.id);
-      try { return interaction.reply({ content: "❌ Impossible de verrouiller le menu cybersécurité.", ephemeral: true }); } catch (e2) { return; }
-    }
-
-    let statusText = null;
-    let followUpText = null;
-    let announceText = null;
-    try {
-      const result = await releaseCyberWarningAlert(guild, adminId);
-      if (!result.ok) {
-        statusText = `❌ ${result.error}`;
-        followUpText = `❌ ${result.error}`;
-      } else {
-        statusText =
-          `📢 Fin d'alerte. ${result.restoredCount} membre(s) restauré(s).` +
-          ` ${result.preservedQuarantineCount} quarantaine(s) individuelle(s) conservée(s).` +
-          ` ${result.missingCount} absent(s).` +
-          (result.failedCount ? ` ${result.failedCount} échec(s) de restauration.` : "");
-        announceText = `📢 Cybersécurité: <@${adminId}> a mis fin au warning global du serveur.`;
-      }
-    } catch (e) {
-      statusText = `❌ Erreur pendant la fin d'alerte: ${e?.message || e}`;
-      followUpText = statusText;
-    } finally {
-      clearCyberAlertProcessingState(guild.id);
-    }
-
-    const finalView = buildAdminCybersecurityView(targetId, statusText, guild.id);
-    try {
-      await interaction.message.edit({ embeds: [finalView.embed], components: finalView.components });
-    } catch (e) {}
-    if (announceText) {
-      try { await interaction.channel.send(announceText); } catch (e) {}
-    }
-    if (followUpText) {
-      try { await interaction.followUp({ content: followUpText, ephemeral: true }); } catch (e) {}
-    }
-    return;
   }
 
   if (interaction.customId === "cyber_list_sanctions") {
@@ -11859,7 +11722,7 @@ async function handleZodiModalInteraction(modalInteraction) {
           ephemeral: true
         });
         try {
-          await modalInteraction.channel.send(`⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${durationLabel}.`);
+          await modalInteraction.channel.send(`⏳ Cybersécurité: <@${adminId}> a banni temporairement <@${targetId}> pendant ${durationLabel}. Raison : ${reason}`);
         } catch (e) {}
         return;
       }
@@ -11885,8 +11748,8 @@ async function handleZodiModalInteraction(modalInteraction) {
       });
       try {
         await modalInteraction.channel.send(forever
-          ? `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pour toujours.`
-          : `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pendant ${silenceLabel}.`);
+          ? `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pour toujours. Raison : ${reason}`
+          : `🔇 Cybersécurité: <@${adminId}> a réduit <@${targetId}> en silence pendant ${silenceLabel}. Raison : ${reason}`);
       } catch (e) {}
       return;
     } catch (e) {
@@ -11943,13 +11806,306 @@ async function handleZodiModalInteraction(modalInteraction) {
       });
       try {
         await modalInteraction.channel.send(forever
-          ? `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pour toujours.`
-          : `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pendant ${quarantineLabel}.`);
+          ? `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pour toujours. Raison : ${reason}`
+          : `🧱 Cybersécurité: <@${adminId}> a placé <@${targetId}> en quarantaine pendant ${quarantineLabel}. Raison : ${reason}`);
       } catch (e) {}
       return;
     } catch (e) {
       console.error("cyber quarantine modal error:", e);
       try { return modalInteraction.reply({ content: "❌ Erreur pendant la mise en quarantaine.", ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_kick_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      const targetId = parts[4];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      if (!targetId || targetId === ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Cible invalide.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Expulsion administrateur");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+      const member = await guild.members.fetch(targetId).catch(() => null);
+      if (!member) {
+        return modalInteraction.reply({ content: "❌ Ce membre n'est pas sur le serveur.", ephemeral: true });
+      }
+      await member.kick(`Expulsion par ${adminId} - ${reason}`);
+      const view = buildAdminCybersecurityView(
+        targetId,
+        `👢 <@${targetId}> a été expulsé du serveur (sans ban). Raison : ${reason}`,
+        guild.id
+      );
+      try {
+        await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
+      } catch (e) {}
+      await modalInteraction.reply({ content: `✅ <@${targetId}> a été expulsé. Raison : ${reason}`, ephemeral: true });
+      try {
+        await modalInteraction.channel.send(`👢 Cybersécurité: <@${adminId}> a expulsé <@${targetId}> du serveur. Raison : ${reason}`);
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber kick modal error:", e);
+      try { return modalInteraction.reply({ content: `❌ Impossible d'expulser le membre: ${e?.message || e}`, ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_banperm_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      const targetId = parts[4];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      if (!targetId || targetId === ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Cible invalide.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Ban définitif administrateur");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+
+      await applyCyberBan(guild, targetId, adminId, { reason });
+      const view = buildAdminCybersecurityView(
+        targetId,
+        `⛔ Ban définitif appliqué à <@${targetId}>. Raison : ${reason}`,
+        guild.id
+      );
+      try {
+        await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
+      } catch (e) {}
+      await modalInteraction.reply({ content: `✅ <@${targetId}> est banni définitivement. Raison : ${reason}`, ephemeral: true });
+      try {
+        await modalInteraction.channel.send(`⛔ Cybersécurité: <@${adminId}> a banni <@${targetId}> définitivement. Raison : ${reason}`);
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber ban perm modal error:", e);
+      try { return modalInteraction.reply({ content: `❌ Impossible d'appliquer le ban: ${e?.message || e}`, ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_release_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      const targetId = parts[4];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      if (!targetId || targetId === ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Cible invalide.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Sanctions retirées par admin");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+
+      const messages = [];
+      const silenceEntry = getCyberSilenceEntry(guild.id, targetId);
+      const banEntry = getCyberBanEntry(guild.id, targetId);
+      const quarantineEntry = getCyberQuarantineEntry(guild.id, targetId);
+      if (silenceEntry?.active) {
+        const silenceResult = await releaseCyberSilence(guild, targetId, adminId, reason);
+        messages.push(silenceResult.ok ? "silence retiré" : "échec retrait silence");
+      }
+      if (banEntry?.active) {
+        const unbanResult = await releaseCyberBan(guild, targetId, adminId, reason);
+        messages.push(unbanResult.ok ? "ban retiré" : "échec retrait ban");
+      }
+      if (quarantineEntry?.active) {
+        const released = await releaseCyberQuarantine(guild, targetId, adminId, reason);
+        messages.push(released.ok ? "quarantaine retirée" : "échec retrait quarantaine");
+      }
+      if (!messages.length) {
+        return modalInteraction.reply({ content: "ℹ️ Aucune sanction active sur cette cible.", ephemeral: true });
+      }
+      const view = buildAdminCybersecurityView(targetId, `✅ ${messages.join(" / ")}. Raison : ${reason}`, guild.id);
+      try {
+        await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
+      } catch (e) {}
+      await modalInteraction.reply({ content: `✅ ${messages.join(" / ")}. Raison : ${reason}`, ephemeral: true });
+      try {
+        await modalInteraction.channel.send(`🔓 Cybersécurité: <@${adminId}> a retiré les sanctions de <@${targetId}> (${messages.join(", ")}). Raison : ${reason}`);
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber release modal error:", e);
+      try { return modalInteraction.reply({ content: "❌ Erreur pendant le retrait des sanctions.", ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_unquar_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      const targetId = parts[4];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      if (!targetId || targetId === ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Cible invalide.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Quarantaine retirée par admin");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+
+      const result = await releaseCyberQuarantine(guild, targetId, adminId, reason);
+      if (!result.ok) {
+        return modalInteraction.reply({ content: `❌ ${result.error}`, ephemeral: true });
+      }
+      const view = buildAdminCybersecurityView(
+        targetId,
+        `${result.note ? `✅ ${result.note}` : "✅ Quarantaine retirée et rôles restaurés."} Raison : ${reason}`,
+        guild.id
+      );
+      try {
+        await modalInteraction.message?.edit({ embeds: [view.embed], components: view.components });
+      } catch (e) {}
+      await modalInteraction.reply({ content: `✅ Quarantaine retirée. Raison : ${reason}`, ephemeral: true });
+      try {
+        await modalInteraction.channel.send(`🟢 Cybersécurité: <@${adminId}> a retiré la quarantaine de <@${targetId}>. Raison : ${reason}`);
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber unquarantine modal error:", e);
+      try { return modalInteraction.reply({ content: "❌ Erreur pendant le retrait de la quarantaine.", ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_warn_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Warning global administrateur");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+      const alreadyProcessing = getCyberAlertProcessingState(guild.id);
+      if (alreadyProcessing) {
+        return modalInteraction.reply({ content: getCyberAlertProcessingLabel(alreadyProcessing), ephemeral: true });
+      }
+      const targetId = cyberSelectionMap.get(adminId) || null;
+      setCyberAlertProcessingState(guild.id, "warning_on", adminId);
+      const processingView = buildAdminCybersecurityView(
+        targetId,
+        "⏳ Warning lancé. Le bouton reste bloqué jusqu'à la fin de l'application des rôles.",
+        guild.id
+      );
+      try {
+        await modalInteraction.message?.edit({ embeds: [processingView.embed], components: processingView.components });
+      } catch (e) {}
+
+      let statusText = null;
+      let announceText = null;
+      try {
+        const result = await applyCyberWarningAlert(guild, adminId);
+        if (!result.ok) {
+          statusText = `❌ ${result.error}`;
+        } else {
+          statusText =
+            `🌋 Warning activé. ${result.affectedCount} membre(s) mis en quarantaine.` +
+            ` ${result.skippedExistingCount} déjà en quarantaine conservé(s).` +
+            ` ${result.skippedHierarchyCount} non gérable(s).` +
+            ` ${result.skippedSafetyCount} compte(s) protégé(s) ignoré(s).` +
+            (result.failedCount ? ` ${result.failedCount} échec(s).` : "") +
+            ` Raison : ${reason}`;
+          announceText = `🌋 Cybersécurité: <@${adminId}> a déclenché le warning global du serveur. Raison : ${reason}`;
+        }
+      } catch (e) {
+        statusText = `❌ Erreur pendant le warning global: ${e?.message || e}`;
+      } finally {
+        clearCyberAlertProcessingState(guild.id);
+      }
+
+      const finalView = buildAdminCybersecurityView(targetId, statusText, guild.id);
+      try {
+        await modalInteraction.message?.edit({ embeds: [finalView.embed], components: finalView.components });
+      } catch (e) {}
+      if (announceText) {
+        try { await modalInteraction.channel.send(announceText); } catch (e) {}
+      }
+      try {
+        await modalInteraction.reply({ content: statusText || "✅ Warning terminé.", ephemeral: true });
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber warning modal error:", e);
+      try { return modalInteraction.reply({ content: "❌ Erreur pendant le warning global.", ephemeral: true }); } catch (e2) { return; }
+    }
+  }
+
+  if (cid.startsWith("cyber_modal_unwarn_")) {
+    try {
+      const parts = cid.split("_");
+      const adminId = parts[3];
+      if (modalInteraction.user.id !== adminId || adminId !== ADMIN_ONLY_USER_ID) {
+        return modalInteraction.reply({ content: "❌ Accès refusé.", ephemeral: true });
+      }
+      const reasonRaw = modalInteraction.fields.getTextInputValue("cyber_reason");
+      const reason = sanitizeCyberReason(reasonRaw, "Fin d'alerte administrateur");
+      const guild = await resolveInteractionGuild(modalInteraction);
+      if (!guild) return modalInteraction.reply({ content: "❌ Serveur introuvable.", ephemeral: true });
+      const alreadyProcessing = getCyberAlertProcessingState(guild.id);
+      if (alreadyProcessing) {
+        return modalInteraction.reply({ content: getCyberAlertProcessingLabel(alreadyProcessing), ephemeral: true });
+      }
+      const targetId = cyberSelectionMap.get(adminId) || null;
+      setCyberAlertProcessingState(guild.id, "warning_off", adminId);
+      const processingView = buildAdminCybersecurityView(
+        targetId,
+        "⏳ Fin d'alerte lancée. Le bouton reste bloqué jusqu'à la restauration complète des rôles.",
+        guild.id
+      );
+      try {
+        await modalInteraction.message?.edit({ embeds: [processingView.embed], components: processingView.components });
+      } catch (e) {}
+
+      let statusText = null;
+      let announceText = null;
+      try {
+        const result = await releaseCyberWarningAlert(guild, adminId);
+        if (!result.ok) {
+          statusText = `❌ ${result.error}`;
+        } else {
+          statusText =
+            `📢 Fin d'alerte. ${result.restoredCount} membre(s) restauré(s).` +
+            ` ${result.preservedQuarantineCount} quarantaine(s) individuelle(s) conservée(s).` +
+            ` ${result.missingCount} absent(s).` +
+            (result.failedCount ? ` ${result.failedCount} échec(s) de restauration.` : "") +
+            ` Raison : ${reason}`;
+          announceText = `📢 Cybersécurité: <@${adminId}> a mis fin au warning global du serveur. Raison : ${reason}`;
+        }
+      } catch (e) {
+        statusText = `❌ Erreur pendant la fin d'alerte: ${e?.message || e}`;
+      } finally {
+        clearCyberAlertProcessingState(guild.id);
+      }
+
+      const finalView = buildAdminCybersecurityView(targetId, statusText, guild.id);
+      try {
+        await modalInteraction.message?.edit({ embeds: [finalView.embed], components: finalView.components });
+      } catch (e) {}
+      if (announceText) {
+        try { await modalInteraction.channel.send(announceText); } catch (e) {}
+      }
+      try {
+        await modalInteraction.reply({ content: statusText || "✅ Fin d'alerte terminée.", ephemeral: true });
+      } catch (e) {}
+      return;
+    } catch (e) {
+      console.error("cyber unwarn modal error:", e);
+      try { return modalInteraction.reply({ content: "❌ Erreur pendant la fin d'alerte.", ephemeral: true }); } catch (e2) { return; }
     }
   }
 
